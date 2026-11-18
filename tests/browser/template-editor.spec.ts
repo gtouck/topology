@@ -16,6 +16,62 @@ async function exportDocument(page: Page): Promise<TopologyDocument> {
 }
 const snap = (page: Page) => page.evaluate(() => window.stationPrototype.snapshot());
 
+test('新建和编辑模板时可预览图标，保存后回显所选图标', async ({ page }) => {
+  await edit(page);
+  await manage(page);
+  await page.getByRole('button', { name: '新建模板', exact: true }).click();
+  await expect(page.getByRole('radio', { name: '处理器', exact: true })).toBeChecked();
+  await expect(page.getByRole('radio', { name: /^(Plus|Minus|Maximize|Scan)$/ })).toHaveCount(0);
+  const router = page.locator('.template-icon-option').filter({ hasText: '路由器' });
+  await expect(router.locator('svg')).toBeVisible();
+  await router.click();
+  await page.locator('#template-name').fill('图标测试');
+  await page.locator('[data-action="create-template"]').click();
+  await manage(page);
+  await page.locator('.template-manager-row').filter({ hasText: '图标测试' }).getByRole('button', { name: '编辑' }).click();
+  await expect(router.getByRole('radio')).toBeChecked();
+  await router.getByRole('radio').press('ArrowRight');
+  await expect(page.getByRole('radio', { name: '网络', exact: true })).toBeChecked();
+  await page.locator('[data-action="create-template"]').click();
+  expect((await exportDocument(page)).templates.find(t => t.label === '图标测试')?.icon).toBe('Network');
+});
+
+test('设备图标可按名称选择，PDU 图形在卡片、SVG 和独立展示中一致', async ({ page }) => {
+  await edit(page);
+  await manage(page, 'antenna');
+  for (const name of ['通信设备', '射频设备', 'PDU 配电单元', 'UPS 电源', '服务器', '交换机', '防火墙', '路由器']) {
+    await expect(page.getByRole('radio', { name, exact: true })).toBeVisible();
+  }
+  const option = page.locator('.template-icon-option').filter({ hasText: 'PDU' });
+  const path = await option.locator('svg path').getAttribute('d');
+  expect(path).toBeTruthy();
+  await option.click();
+  await page.locator('[data-action="create-template"]').click();
+  const glyph = page.locator(`[data-device-node="ant-01"] path[d="${path}"]`);
+  await expect(glyph).toBeVisible();
+  const doc = await exportDocument(page);
+  await page.locator('[data-action="export-options"]').click();
+  const download = page.waitForEvent('download');
+  await page.locator('[data-action="export-svg"]').click();
+  expect(await readFile((await (await download).path())!, 'utf8')).toContain(`d="${path}"`);
+  await page.goto('/viewer.html');
+  await page.locator('#viewer-file').setInputFiles({ name: 'pdu.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(doc)) });
+  await expect(glyph).toBeVisible();
+});
+
+test('旧模板使用已移除的图标时可继续保存', async ({ page }) => {
+  await edit(page);
+  const original = (await exportDocument(page)).templates[0];
+  const legacy = templateFile({ ...original, label: '旧图标模板', icon: 'Plus' });
+  await manage(page);
+  await page.locator('#template-import-file').setInputFiles({
+    name: 'legacy.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(legacy)),
+  });
+  await expect(page.getByRole('radio', { name: 'Plus', exact: true })).toBeChecked();
+  await page.locator('[data-action="create-template"]').click();
+  expect((await exportDocument(page)).templates.find(t => t.label === '旧图标模板')?.icon).toBe('Plus');
+});
+
 test('S07 模板修改同步参数清理，保留布局和实时值，保存撤销重做', async ({ page }) => {
   await edit(page); const before = await snap(page);
   await page.evaluate(() => window.stationPrototype.updateTelemetry('DEV-001', { elevation: 55.55 }, 'warning'));

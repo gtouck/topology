@@ -291,7 +291,13 @@
             "RotateCcw",
             "Radio",
             "Move",
-            "ExternalLink"
+            "ExternalLink",
+            "RadioTower",
+            "RfModule",
+            "PowerStrip",
+            "BatteryCharging",
+            "NetworkSwitch",
+            "BrickWall"
           ]
         },
         "model": {
