@@ -9,7 +9,7 @@ import { registerTopologyShapes, addRenderedNode, updateNodeGeometry, edgeLabels
 import { categories, newId, parseDocument, sampleDocument, templatesFromDefinitions, definitionsFromTemplates, installEditorTemplates, type NodeTemplate, type TopologyDocument } from './document';
 import { LIBRARY_KEY, duplicateDocument, removeDocument, emptyLibrary, type TopologyLibrary } from './library';
 import { RemoteWorkspace, type WorkspaceAccess } from './workspace-client';
-import { isServerMode, ensureServerSession, serverFetch, retryServerConnection, logoutServer } from './server-session';
+import { isServerMode, serverFetch, retryServerConnection } from './server-connection';
 import { ServerRecovery } from './server-recovery';
 import { parseWorkspaceImport } from '../shared/workspace-import';
 import { WorkspaceStore, WorkspaceConflict, documentSignature, type Workspace, type LocalVersion } from './workspace';
@@ -925,7 +925,7 @@ async function showPublication() {
   finishGroupDrag(); flushHistory(); await saveDraftNow(); if (!workspace) return;
   const current = workspace.published(activeDocument.id), entries = workspace.publications(activeDocument.id);
   const changed = !current || documentSignature(current.document) !== documentSignature(captureDocument());
-  showModal('发布与版本', `<p class="modal-description">${serverMode ? '发布保存在服务器，其他浏览器可登录查看。' : '发布保存在当前浏览器。'}自动草稿和“保存布局”不影响已发布展示；跨软件使用可导出发布配置或接入宿主存储。</p><div class="publication-summary"><strong>${current ? `当前发布 r${current.revision}` : '尚未发布'}</strong><span>${changed ? '当前草稿含未发布内容' : '草稿与当前发布内容一致'}</span><button class="button" data-action="preview-published" ${current ? '' : 'disabled'}>打开当前发布</button><button class="button" data-action="export-published" ${current ? '' : 'disabled'}>导出发布配置</button></div><input id="publication-expected-revision" type="hidden" value="${current?.revision ?? 0}"/><label class="field">本次发布说明<textarea id="publication-note" maxlength="500" rows="2" placeholder="例如：补充机房业务网连接"></textarea></label><h3>发布历史</h3><p class="field-hint">回滚将创建新的发布版本，不覆盖草稿。每图最多保留 10 版，容量不足时清理较早历史，当前发布始终保留。</p><div class="publication-list">${entries.map(p => `<article class="publication-entry" data-publication-id="${esc(p.id)}"><div><strong>r${p.revision}${current?.id === p.id ? ' · 当前发布' : ''}</strong><time>${esc(new Date(p.publishedAt).toLocaleString('zh-CN'))}</time></div><p>${esc(p.note || '无发布说明')}</p><small>${p.document.topology.nodes.length} 个节点 · ${p.document.topology.edges.length} 条连接${p.rollbackOf ? ` · 回滚来源 ${esc(p.rollbackOf)}` : ''}</small><div class="publication-actions"><button class="button" data-publication-action="preview" data-publication-revision="${p.revision}">查看此版</button><button class="button" data-publication-action="rollback" data-publication-id="${esc(p.id)}" ${p.id === current?.id ? 'disabled' : ''}>回滚到此版</button></div></article>`).join('') || '<p class="muted">还没有发布版本。发布当前配置后，展示入口才能使用。</p>'}</div>`, { action: 'publish-current' });
+  showModal('发布与版本', `<p class="modal-description">${serverMode ? '发布保存在服务器，其他浏览器可直接查看。' : '发布保存在当前浏览器。'}自动草稿和“保存布局”不影响已发布展示；跨软件使用可导出发布配置或接入宿主存储。</p><div class="publication-summary"><strong>${current ? `当前发布 r${current.revision}` : '尚未发布'}</strong><span>${changed ? '当前草稿含未发布内容' : '草稿与当前发布内容一致'}</span><button class="button" data-action="preview-published" ${current ? '' : 'disabled'}>打开当前发布</button><button class="button" data-action="export-published" ${current ? '' : 'disabled'}>导出发布配置</button></div><input id="publication-expected-revision" type="hidden" value="${current?.revision ?? 0}"/><label class="field">本次发布说明<textarea id="publication-note" maxlength="500" rows="2" placeholder="例如：补充机房业务网连接"></textarea></label><h3>发布历史</h3><p class="field-hint">回滚将创建新的发布版本，不覆盖草稿。每图最多保留 10 版，容量不足时清理较早历史，当前发布始终保留。</p><div class="publication-list">${entries.map(p => `<article class="publication-entry" data-publication-id="${esc(p.id)}"><div><strong>r${p.revision}${current?.id === p.id ? ' · 当前发布' : ''}</strong><time>${esc(new Date(p.publishedAt).toLocaleString('zh-CN'))}</time></div><p>${esc(p.note || '无发布说明')}</p><small>${p.document.topology.nodes.length} 个节点 · ${p.document.topology.edges.length} 条连接${p.rollbackOf ? ` · 回滚来源 ${esc(p.rollbackOf)}` : ''}</small><div class="publication-actions"><button class="button" data-publication-action="preview" data-publication-revision="${p.revision}">查看此版</button><button class="button" data-publication-action="rollback" data-publication-id="${esc(p.id)}" ${p.id === current?.id ? 'disabled' : ''}>回滚到此版</button></div></article>`).join('') || '<p class="muted">还没有发布版本。发布当前配置后，展示入口才能使用。</p>'}</div>`, { action: 'publish-current' });
   $('#modal').classList.add('publication-modal');
 }
 function handlePublicationFailure(error: unknown) {
@@ -1019,7 +1019,7 @@ function updateServerNotice() {
 function showServerStorage() {
   if (!(workspace instanceof RemoteWorkspace)) return;
   const entries = recoveryCopies?.entries() || [];
-  showModal('服务器拓扑库', `<p class="modal-description">文档、模板、草稿、历史与发布版本保存在服务器。登录同一服务器可在其他浏览器继续使用。运行参数仍由宿主系统接入。</p><div class="server-storage-summary"><strong>${library.documents.length} 张拓扑</strong><span>库版本 ${workspace.serverRevision}</span></div><div class="server-storage-actions"><button class="button" data-action="export-server-library">导出完整拓扑库</button><button class="button" data-action="import-server-library">导入完整库备份</button><button class="button" data-action="storage-reload">重新读取服务器</button><button class="button" data-action="server-logout">退出登录</button></div><input id="server-library-file" type="file" accept=".json,application/json" hidden /><p class="modal-description">导入完整库备份会保留文档、草稿、历史和发布记录；同 ID 内容不一致时拒绝导入。</p><p id="server-storage-error" role="alert"></p><h3>本机恢复副本</h3><p class="modal-description">网络中断或关闭页面前保留的未确认修改。恢复为新图可保留服务器当前内容；确认无用后可移除副本。</p>${entries.map(entry => `<article class="server-recovery-entry" data-recovery-key="${esc(entry.key)}"><strong>${esc(entry.document.name)}</strong><p>${esc(new Date(entry.savedAt).toLocaleString('zh-CN'))} · ${entry.document.topology.nodes.length} 个节点</p><div class="server-storage-actions"><button class="button" data-recovery-action="copy">恢复为新图</button><button class="button" data-recovery-action="export">导出副本</button><button class="button" data-recovery-action="delete">移除副本</button></div></article>`).join('') || '<p class="muted">没有待处理的本机恢复副本。</p>'}`);
+  showModal('服务器拓扑库', `<p class="modal-description">文档、模板、草稿、历史与发布版本保存在服务器。其他浏览器访问同一服务器即可继续使用。运行参数仍由宿主系统接入。</p><div class="server-storage-summary"><strong>${library.documents.length} 张拓扑</strong><span>库版本 ${workspace.serverRevision}</span></div><div class="server-storage-actions"><button class="button" data-action="export-server-library">导出完整拓扑库</button><button class="button" data-action="import-server-library">导入完整库备份</button><button class="button" data-action="storage-reload">重新读取服务器</button></div><input id="server-library-file" type="file" accept=".json,application/json" hidden /><p class="modal-description">导入完整库备份会保留文档、草稿、历史和发布记录；同 ID 内容不一致时拒绝导入。</p><p id="server-storage-error" role="alert"></p><h3>本机恢复副本</h3><p class="modal-description">网络中断或关闭页面前保留的未确认修改。恢复为新图可保留服务器当前内容；确认无用后可移除副本。</p>${entries.map(entry => `<article class="server-recovery-entry" data-recovery-key="${esc(entry.key)}"><strong>${esc(entry.document.name)}</strong><p>${esc(new Date(entry.savedAt).toLocaleString('zh-CN'))} · ${entry.document.topology.nodes.length} 个节点</p><div class="server-storage-actions"><button class="button" data-recovery-action="copy">恢复为新图</button><button class="button" data-recovery-action="export">导出副本</button><button class="button" data-recovery-action="delete">移除副本</button></div></article>`).join('') || '<p class="muted">没有待处理的本机恢复副本。</p>'}`);
   $<HTMLInputElement>('#server-library-file').onchange = async event => {
     const input = event.target as HTMLInputElement, file = input.files?.[0]; if (!file) return;
     await runStorageAction(async () => {
@@ -1063,7 +1063,7 @@ async function runStorageAction(action: () => unknown) {
   catch (error) { toast(error instanceof Error ? error.message : '操作失败，请重试', true); }
   finally { storageActionBusy = false; $('#app').inert = false; }
 }
-const storageActions = new Set(['open-child-topology', 'navigation-back', 'publication', 'publish-current', 'draft-history', 'library', 'create-document', 'apply-document-info', 'server-logout']);
+const storageActions = new Set(['open-child-topology', 'navigation-back', 'publication', 'publish-current', 'draft-history', 'library', 'create-document', 'apply-document-info']);
 function runAction(action: string) {
   if (!actions[action] || storageActionBusy) return;
   if (storageActions.has(action)) void runStorageAction(actions[action]);
@@ -1364,7 +1364,6 @@ const actions: Record<string, () => unknown> = {
   'server-storage': showServerStorage,
   'export-server-library': () => { if (workspace) downloadBlob(new Blob([JSON.stringify(workspace.snapshot(), null, 2)], { type: 'application/json' }), 'topology-workspace.json'); },
   'import-server-library': () => $<HTMLInputElement>('#server-library-file').click(),
-  'server-logout': async () => { if (!(await saveDraftNow())) return; await logoutServer(); reloadRequested = true; location.reload(); },
   'open-child-topology': openChildTopology,
   'navigation-back': navigateBack,
   publication: showPublication,
@@ -1781,7 +1780,6 @@ window.addEventListener('storage', (event) => {
 async function initializeWorkspace() {
   if (serverMode) {
     $('#app').inert = true;
-    await ensureServerSession();
     while (true) {
       try { workspace = await RemoteWorkspace.connect(serverFetch); break; }
       catch (error) { await retryServerConnection(error); }

@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 /** VACUUM INTO takes a consistent SQLite snapshot, including committed WAL data. */
@@ -22,12 +22,6 @@ export function createBackup(dataDirectory: string, backupRoot = resolve(dataDir
       const result = validation.query('PRAGMA quick_check').get() as { quick_check: string };
       if (result.quick_check !== 'ok') throw new Error('数据库备份完整性检查失败');
     } finally { validation.close(); }
-    for (const name of ['admin-auth.json', 'admin-credentials.json']) {
-      if (!existsSync(resolve(dataDirectory, name))) continue;
-      const destination = resolve(temporary, name);
-      copyFileSync(resolve(dataDirectory, name), destination);
-      chmodSync(destination, 0o600);
-    }
     writeFileSync(resolve(temporary, 'backup.json'), JSON.stringify({ version: 1, createdAt: new Date().toISOString(), database: 'workspace.sqlite' }, null, 2), { mode: 0o600 });
     renameSync(temporary, target);
     return target;

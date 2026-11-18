@@ -1,15 +1,14 @@
 import { chmod, mkdir, readdir, realpath } from 'node:fs/promises';
 import { resolve, join, sep, extname } from 'node:path';
-import { ApiFailure, ServerStore, parseCommandRequest, strictObject } from './store';
-import { createAuthentication, sessionCookie } from './auth';
+import { ApiFailure, ServerStore, parseCommandRequest } from './store';
 import type { ApiErrorResponse } from '../shared/api';
 
 export interface ServerOptions {
   dataDir?: string; siteDir?: string; releasesDir?: string; hostname?: string; port?: number;
-  adminUsername?: string; adminPassword?: string; allowedOrigins?: string[]; cookieSecure?: boolean; maxBodyBytes?: number;
+  allowedOrigins?: string[]; maxBodyBytes?: number;
 }
 const MAX_BODY_BYTES = 32 * 1024 * 1024;
-const json = (value: unknown, status = 200, extra: Record<string, string> = {}) => Response.json(value, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...extra } });
+const json = (value: unknown, status = 200) => Response.json(value, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
 async function jsonBody(request: Request, limit: number) {
   if (!/^application\/json(?:\s*;|$)/i.test(request.headers.get('content-type') ?? '')) throw new ApiFailure(422, 'INVALID_INPUT', '请使用 application/json 请求');
   const length = request.headers.get('content-length');
@@ -71,10 +70,9 @@ export async function createServer(options: ServerOptions = {}) {
   const store = new ServerStore(join(dataDir, 'workspace.sqlite'));
   await chmod(join(dataDir, 'workspace.sqlite'), 0o600);
   try {
-    const authentication = await createAuthentication(store, { dataDir, username: options.adminUsername ?? process.env.TOPOLOGY_ADMIN_USERNAME, password: options.adminPassword ?? process.env.TOPOLOGY_ADMIN_PASSWORD });
     const server = Bun.serve({
       hostname, port, maxRequestBodySize: Math.max(maxBodyBytes * 2, 1024 * 1024),
-      async fetch(request, listener) {
+      async fetch(request) {
         const url = new URL(request.url), path = url.pathname;
         try {
           if (!path.startsWith('/api/')) {
@@ -86,27 +84,15 @@ export async function createServer(options: ServerOptions = {}) {
             const origin = request.headers.get('origin');
             if ((origin && origin !== url.origin && !allowedOrigins.includes(origin)) || (!origin && request.headers.get('sec-fetch-site') === 'cross-site')) throw new ApiFailure(403, 'ORIGIN_REJECTED', '请求来源不被允许');
           }
-          const secure = options.cookieSecure ?? (process.env.TOPOLOGY_COOKIE_SECURE === 'true' || url.protocol === 'https:');
           if (path === '/api/health' && request.method === 'GET') { store.database.query('SELECT 1 FROM workspace WHERE id=1').get(); return json({ status: 'ok', storage: 'sqlite' }); }
-          if (path === '/api/session' && request.method === 'GET') {
-            const username = authentication.session(request); return json(username ? { authenticated: true, username } : { authenticated: false });
-          }
-          if (path === '/api/login' && request.method === 'POST') {
-            const input = strictObject(await jsonBody(request, Math.min(maxBodyBytes, 4096)), ['username', 'password']);
-            if (typeof input.username !== 'string' || !input.username || input.username.length > 100 || typeof input.password !== 'string' || input.password.length > 1024) throw new ApiFailure(422, 'INVALID_INPUT', '用户名或密码格式不合法');
-            const token = await authentication.login(input.username, input.password, listener.requestIP(request)?.address ?? 'unknown');
-            return json({ authenticated: true, username: authentication.username }, 200, { 'Set-Cookie': sessionCookie(token, secure) });
-          }
-          if (path === '/api/logout' && request.method === 'POST') { authentication.logout(request); return json({ authenticated: false }, 200, { 'Set-Cookie': sessionCookie('', secure) }); }
-          if (!authentication.session(request)) throw new ApiFailure(401, 'AUTH_REQUIRED', '请先登录拓扑制作工具');
           if (path === '/api/workspace' && request.method === 'GET') return json(store.read());
           if (path === '/api/workspace/commands' && request.method === 'POST') return json(store.execute(parseCommandRequest(await jsonBody(request, maxBodyBytes))));
-          if (['/api/workspace', '/api/workspace/commands', '/api/session', '/api/login', '/api/logout', '/api/health'].includes(path)) throw new ApiFailure(405, 'METHOD_NOT_ALLOWED', '不支持的请求方法');
+          if (['/api/workspace', '/api/workspace/commands', '/api/health'].includes(path)) throw new ApiFailure(405, 'METHOD_NOT_ALLOWED', '不支持的请求方法');
           throw new ApiFailure(404, 'NOT_FOUND', '接口不存在');
         } catch (error) {
           const failure = error instanceof ApiFailure ? error : new ApiFailure(500, 'INTERNAL_ERROR', '服务器暂时无法完成请求，请保留当前内容并重试');
           const body: ApiErrorResponse = { error: { code: failure.code, message: failure.message, ...failure.details } };
-          return json(body, failure.status, failure.status === 429 ? { 'Retry-After': '900' } : {});
+          return json(body, failure.status);
         }
       },
     });

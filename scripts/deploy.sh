@@ -48,11 +48,4 @@ if ! ssh "$SERVER" "test -x '$REMOTE_DIR/runtimes/bun-$BUN_VERSION/bun'"; then
 fi
 scp "$ARCHIVE" "$SERVER:$REMOTE_DIR/upload-$RELEASE.tar.gz"
 ssh "$SERVER" bash -s -- "$REMOTE_DIR" "$PORT" deploy "$RELEASE" < scripts/deploy-remote.sh
-if ssh "$SERVER" "test -f '$REMOTE_DIR/data/admin-credentials.json'"; then
-  mkdir -p .local
-  chmod 700 .local
-  (umask 077; scp "$SERVER:$REMOTE_DIR/data/admin-credentials.json" .local/preview-credentials.json)
-  chmod 600 .local/preview-credentials.json
-  echo '预览登录信息已保存到 .local/preview-credentials.json（不纳入 Git）'
-fi
 echo "部署完成：http://101.43.68.117:$PORT"

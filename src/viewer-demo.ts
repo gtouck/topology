@@ -6,7 +6,7 @@ import { parseWorkspace, effectiveDocument, type Workspace } from './workspace';
 import { latestPublication, type TopologyPublication } from './publication';
 import type { TelemetryData } from './runtime-data';
 import { parseLinkData } from './link-state';
-import { ensureServerSession, isServerMode, serverFetch, showServerError } from './server-session';
+import { isServerMode, serverFetch, showServerError } from './server-connection';
 import './viewer-demo.css';
 
 async function startViewerDemo() {
@@ -46,7 +46,7 @@ function readPublished(state = readWorkspace()) {
   return found;
 }
 try {
-  if (remote) { await ensureServerSession(); await loadServerWorkspace(); }
+  if (remote) await loadServerWorkspace();
   const id = new URLSearchParams(location.search).get('document');
   if (publishedId) {
     document.body.dataset.published = 'true'; publication = readPublished(); definition = publication.document;

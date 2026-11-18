@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createBackup } from '../scripts/backup';
 
-test('运行中的 WAL 数据库能备份为独立一致快照，并保留权限受限的登录配置', () => {
+test('运行中的 WAL 数据库能备份为独立一致快照，旧版账户文件留在原目录', () => {
   const root = mkdtempSync(join(tmpdir(), 'topology-backup-'));
   const db = new Database(join(root, 'workspace.sqlite'));
   try {
@@ -18,11 +18,11 @@ test('运行中的 WAL 数据库能备份为独立一致快照，并保留权限
       expect(snapshot.query('SELECT name FROM documents').all()).toEqual([{ name: 'first' }]);
       expect(snapshot.query('PRAGMA quick_check').get()).toEqual({ quick_check: 'ok' });
     } finally { snapshot.close(); }
-    expect(readFileSync(join(backup, 'admin-auth.json'), 'utf8')).toBe('{"passwordHash":"test-only"}');
+    expect(existsSync(join(backup, 'admin-auth.json'))).toBe(false);
+    expect(existsSync(join(root, 'admin-auth.json'))).toBe(true);
     expect(existsSync(join(backup, 'workspace.sqlite-wal'))).toBe(false);
     if (process.platform !== 'win32') {
       expect(statSync(join(backup, 'workspace.sqlite')).mode & 0o777).toBe(0o600);
-      expect(statSync(join(backup, 'admin-auth.json')).mode & 0o777).toBe(0o600);
     }
   } finally { db.close(); rmSync(root, { recursive: true, force: true }); }
 });

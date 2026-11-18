@@ -6,7 +6,6 @@ import { createServer } from '../../server/index';
 const dataDir = await mkdtemp(join(tmpdir(), 'topology-server-browser-'));
 const app = await createServer({
   dataDir, siteDir: resolve('dist'), hostname: '127.0.0.1', port: 5183,
-  adminUsername: 'browser-admin', adminPassword: 'only-for-isolated-browser-tests',
 });
 console.log(`Isolated server browser fixture listening on ${app.server.port}`);
 let stopping = false;

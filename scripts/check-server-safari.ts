@@ -16,8 +16,7 @@ const output = resolve('test-results/server-safari');
 await mkdir(output, { recursive: true });
 await readFile(resolve('dist/index.html'));
 const dataDir = await mkdtemp(join(tmpdir(), 'topology-server-safari-'));
-const credentials = { username: 'safari-check', password: `isolated-${crypto.randomUUID()}` };
-const proof: Record<string, unknown> = { status: 'running', startedAt: new Date().toISOString(), platform: process.platform, checks: [], limitations: '仅验证数据保存、会话及跨浏览器读取；不验证隐藏自动化页面的前台动画。' };
+const proof: Record<string, unknown> = { status: 'running', startedAt: new Date().toISOString(), platform: process.platform, checks: [], limitations: '验证数据保存及跨浏览器读取。隐藏自动化页面的前台动画另行验收。' };
 const checks = proof.checks as string[];
 let application: Awaited<ReturnType<typeof createServer>> | undefined;
 let chrome: Browser | undefined;
@@ -94,20 +93,16 @@ const geometry = (document: TopologyDocument) => ({
 });
 
 try {
-  application = await createServer({ dataDir, siteDir: resolve('dist'), hostname: '127.0.0.1', port: 0, adminUsername: credentials.username, adminPassword: credentials.password });
+  application = await createServer({ dataDir, siteDir: resolve('dist'), hostname: '127.0.0.1', port: 0 });
   origin = `http://127.0.0.1:${application.server.port}`; proof.origin = origin;
-  const loginResponse = await fetch(`${origin}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin }, body: JSON.stringify(credentials) });
-  assert.equal(loginResponse.status, 200);
-  const cookie = loginResponse.headers.get('set-cookie')!.split(';')[0];
-  assert(cookie, '夹具会话未建立');
   async function state(): Promise<WorkspaceResponse> {
-    const response = await fetch(`${origin}/api/workspace`, { headers: { Cookie: cookie }, signal: AbortSignal.timeout(10_000) });
+    const response = await fetch(`${origin}/api/workspace`, { signal: AbortSignal.timeout(10_000) });
     assert.equal(response.status, 200); return response.json();
   }
   const seed = sampleDocument('ground-station'); seed.name = 'Chrome 与实际 Safari 存储验收'; proof.documentId = seed.id;
   const initial = await state();
   const seeded = await fetch(`${origin}/api/workspace/commands`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: cookie },
+    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin },
     body: JSON.stringify({ expectedRevision: initial.revision, requestId: crypto.randomUUID(), command: { type: 'updateLibrary', library: { version: 1, activeId: seed.id, documents: [seed] } } }),
   });
   assert.equal(seeded.status, 200, await seeded.text());
@@ -131,8 +126,7 @@ try {
   const context = await chrome.newContext({ baseURL: origin, viewport: { width: 1600, height: 1050 } });
   const page = await context.newPage(); page.setDefaultTimeout(20_000);
   const chromeErrors: string[] = []; page.on('pageerror', error => chromeErrors.push(error.message));
-  await page.goto('/'); await page.locator('#server-username').fill(credentials.username); await page.locator('#server-password').fill(credentials.password);
-  await page.locator('#server-login-form button[type="submit"]').click();
+  await page.goto('/');
   await page.locator(`body[data-document-id="${seed.id}"]`).waitFor();
   await page.locator('.mode-switch [data-action="edit"]').click();
   await page.locator('[data-device-node="ant-01"]').click();
@@ -140,11 +134,10 @@ try {
   await page.locator('[data-action="save"]').click();
   proof.chromeRevision = await waitSaved(chromeTitle);
   await page.waitForFunction(() => document.querySelector('#save-status')?.textContent?.includes('布局已保存到服务器'));
-  const chromeCookies = await context.cookies();
-  assert(chromeCookies.some(item => item.httpOnly && item.sameSite !== 'None'), 'Chrome 会话 Cookie 未使用 HttpOnly/SameSite');
-  proof.chrome = { version: chrome.version(), userAgent: await page.evaluate(() => navigator.userAgent), httpOnlySession: true };
-  checks.push('Chrome 通过登录与属性表单保存，服务器确认且几何保持');
-  console.log('Chrome PASS: 通过登录与属性表单保存到服务器');
+  assert.deepEqual(await context.cookies(), []);
+  proof.chrome = { version: chrome.version(), userAgent: await page.evaluate(() => navigator.userAgent) };
+  checks.push('Chrome 直接打开工作台，通过属性表单保存且保持图形几何');
+  console.log('Chrome PASS: 通过属性表单保存到服务器');
   await page.screenshot({ path: resolve(output, 'chrome-saved.png'), fullPage: true });
 
   safari = spawn('/usr/bin/safaridriver', ['--mcp'], { stdio: ['pipe', 'pipe', 'pipe'] }); attachSafari(safari);
@@ -153,20 +146,12 @@ try {
   safari.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
   const created = decode(await tool('create_tab', { url: origin }));
   tab = created?.handle; assert(tab, 'Safari 未建立专用测试标签页');
-  await safariCheck('实际 Safari 登录表单和新会话', `${poll}
+  await safariCheck('实际 Safari 直接加载服务器拓扑', `${poll}
     if(!/Version\\/.*Safari\\//.test(navigator.userAgent)||/Chrome|Chromium|Edg\\//.test(navigator.userAgent))throw new Error('当前浏览器不是实际Safari');
     window.__serverSafariErrors=[];addEventListener('error',event=>window.__serverSafariErrors.push(event.message));
-    await waitFor(()=>document.querySelector('#server-login-form'),'登录表单');
-    const before=await(await fetch('/api/session')).json();if(before.authenticated)throw new Error('新测试来源意外继承了登录');
-    document.querySelector('#server-username').value=${JSON.stringify(credentials.username)};
-    document.querySelector('#server-password').value=${JSON.stringify(credentials.password)};
-    document.querySelector('#server-login-form').requestSubmit();
-    await waitFor(()=>document.body.dataset.documentId===${JSON.stringify(seed.id)},'登录后加载拓扑');
-    const session=await(await fetch('/api/session')).json();
-    if(!session.authenticated||session.username!==${JSON.stringify(credentials.username)})throw new Error('Safari Cookie会话未建立');
-    if(document.cookie.includes('topology_session='))throw new Error('会话Cookie暴露给JavaScript');
+    await waitFor(()=>document.body.dataset.documentId===${JSON.stringify(seed.id)},'加载服务器拓扑');
   `);
-  proof.safari = await evaluate('return JSON.stringify({userAgent:navigator.userAgent,viewport:[innerWidth,innerHeight],devicePixelRatio,visibility:document.visibilityState,sessionAuthenticated:(await(await fetch("/api/session")).json()).authenticated});');
+  proof.safari = await evaluate('return JSON.stringify({userAgent:navigator.userAgent,viewport:[innerWidth,innerHeight],devicePixelRatio,visibility:document.visibilityState});');
   await safariCheck('Safari 从服务器读回 Chrome 保存结果', `${poll}
     await waitFor(()=>document.querySelector('[data-device-node="ant-01"]')?.textContent.includes(${JSON.stringify(chromeTitle)}),'Chrome保存后的节点');
     const response=await fetch('/api/workspace');if(!response.ok)throw new Error('Safari读取API失败');
@@ -193,9 +178,8 @@ try {
 
   await page.reload(); await page.locator(`body[data-document-id="${seed.id}"]`).waitFor();
   await page.waitForFunction(title => document.querySelector('[data-device-node="ant-01"]')?.textContent?.includes(title), safariTitle);
-  assert.equal(await page.locator('#server-login-form').count(), 0, 'Chrome 刷新应保留服务器会话');
   assert.deepEqual(chromeErrors, [], 'Chrome 页面存在脚本错误');
-  checks.push('Chrome 刷新后读回 Safari 保存结果，登录会话保留');
+  checks.push('Chrome 刷新后读回 Safari 保存结果');
   console.log('Chrome PASS: 刷新读回实际 Safari 保存结果');
   await page.screenshot({ path: resolve(output, 'chrome-read-safari.png'), fullPage: true });
   proof.status = 'passed';

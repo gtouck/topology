@@ -10,7 +10,7 @@ export class ApiFailure extends Error {
   constructor(public status: number, public code: ApiErrorCode, message: string, public details: { currentRevision?: number; conflictingIds?: string[] } = {}) { super(message); }
 }
 
-export function strictObject(value: unknown, keys: string[], required = keys): Record<string, unknown> {
+function strictObject(value: unknown, keys: string[], required = keys): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new ApiFailure(422, 'INVALID_INPUT', '请求必须是对象');
   const result = value as Record<string, unknown>;
   if (Object.keys(result).some(key => !keys.includes(key)) || required.some(key => !Object.hasOwn(result, key))) throw new ApiFailure(422, 'INVALID_INPUT', '请求包含未知字段或缺少必要字段');
@@ -71,8 +71,7 @@ export class ServerStore {
     if (version > 1) { this.database.close(); throw new Error('数据库版本高于当前程序支持范围，请恢复兼容的程序版本；数据库未修改'); }
     this.database.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;');
     this.database.exec(`CREATE TABLE IF NOT EXISTS workspace (id INTEGER PRIMARY KEY CHECK (id=1), revision INTEGER NOT NULL, body TEXT NOT NULL, pristine INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, response TEXT NOT NULL, created_at INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, username TEXT NOT NULL, expires_at INTEGER NOT NULL);`);
+      CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, response TEXT NOT NULL, created_at INTEGER NOT NULL);`);
     this.database.query('INSERT OR IGNORE INTO workspace (id,revision,body,pristine) VALUES (1,0,?,1)').run(JSON.stringify(parseWorkspace(emptyLibrary())));
     this.database.exec('PRAGMA user_version=1');
   }

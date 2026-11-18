@@ -6,7 +6,6 @@ import { WorkspaceStore, type Workspace } from '../../src/workspace';
 import type { WorkspaceCommand, WorkspaceResponse } from '../../shared/api';
 
 const origin = 'http://127.0.0.1:5183';
-const credentials = { username: 'browser-admin', password: 'only-for-isolated-browser-tests' };
 const headers = { Origin: origin };
 let seed: TopologyDocument;
 
@@ -18,11 +17,9 @@ async function command(request: APIRequestContext, value: WorkspaceCommand): Pro
   const response = await request.post('/api/workspace/commands', { headers, data: { expectedRevision: current.revision, requestId: randomUUID(), command: value } });
   expect(response.ok(), await response.text()).toBe(true); return response.json();
 }
-async function login(page: Page, url = '/') {
-  await page.goto(url); await expect(page.locator('#server-login-form')).toBeVisible();
-  await page.locator('#server-username').fill(credentials.username); await page.locator('#server-password').fill(credentials.password);
-  await page.locator('#server-login-form button[type="submit"]').click(); await expect(page.locator('#server-login-form')).toHaveCount(0);
-  if (!url.startsWith('/viewer')) await expect(page.locator('body[data-document-id]')).toHaveAttribute('data-document-id', seed.id);
+async function openEditor(page: Page) {
+  await page.goto('/');
+  await expect(page.locator('body[data-document-id]')).toHaveAttribute('data-document-id', seed.id);
 }
 async function rename(page: Page, title: string) {
   await page.locator('.mode-switch [data-action="edit"]').click();
@@ -35,40 +32,39 @@ function title(workspace: Workspace) {
 }
 
 test.beforeEach(async ({ request }, testInfo) => {
-  const response = await request.post('/api/login', { headers, data: credentials }); expect(response.ok()).toBe(true);
   seed = sampleDocument('ground-station'); seed.name = `服务器测试 ${testInfo.project.name}`;
   await command(request, { type: 'updateLibrary', library: { version: 1, activeId: seed.id, documents: [seed] } });
 });
 
-test('S14 未登录接口拒绝访问，登录错误可重试，会话使用 HttpOnly Cookie', async ({ page, context }) => {
-  const response = await context.request.get('/api/workspace'); expect(response.status()).toBe(401);
-  await page.goto('/'); await expect(page.locator('#server-login-form')).toBeVisible();
-  await page.locator('#server-username').fill(credentials.username); await page.locator('#server-password').fill('wrong-password-for-test');
-  await page.locator('#server-login-form button[type="submit"]').click(); await expect(page.locator('#server-login-error')).not.toBeEmpty();
-  await page.locator('#server-password').fill(credentials.password); await page.locator('#server-login-form button[type="submit"]').click();
+test('S14 首次加载失败可重连，工作台直接打开服务器库', async ({ page, context }) => {
+  await page.route('**/api/workspace', route => route.abort('failed'), { times: 1 });
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: '服务器暂时不可用' })).toBeVisible();
+  await page.getByRole('button', { name: '重新连接' }).click();
   await expect(page.locator('body[data-document-id]')).toHaveAttribute('data-document-id', seed.id);
-  expect((await context.cookies()).some(cookie => cookie.httpOnly && cookie.sameSite !== 'None')).toBe(true);
+  expect(await context.cookies()).toEqual([]);
   expect(await page.evaluate(key => localStorage.getItem(key), LIBRARY_KEY)).toBeNull();
-  const session = await context.request.get('/api/session'); expect(await session.json()).toMatchObject({ authenticated: true, username: credentials.username });
+  await page.locator('.topbar [data-action="server-storage"]').click();
+  await expect(page.getByRole('button', { name: '退出登录' })).toHaveCount(0);
 });
 
 test('S14 编辑保存经服务器确认后，全新浏览器上下文能够读取', async ({ page, browser, request }) => {
-  await login(page); await rename(page, '跨浏览器已保存设备'); await page.locator('[data-action="save"]').click();
+  await openEditor(page); await rename(page, '跨浏览器已保存设备'); await page.locator('[data-action="save"]').click();
   await expect.poll(async () => title((await state(request)).workspace)).toBe('跨浏览器已保存设备');
   await expect(page.locator('#save-status')).toContainText('服务器');
   const otherContext = await browser.newContext({ baseURL: origin });
   try {
-    const other = await otherContext.newPage(); await login(other);
+    const other = await otherContext.newPage(); await openEditor(other);
     await expect(other.locator('[data-device-node="ant-01"]')).toContainText('跨浏览器已保存设备');
     expect(await other.evaluate(key => localStorage.getItem(key), LIBRARY_KEY)).toBeNull();
   } finally { await otherContext.close(); }
 });
 
 test('S14 两个编辑器竞争保存返回冲突，并保留落后编辑器的画布和本机副本', async ({ page, browser, request }) => {
-  await login(page);
+  await openEditor(page);
   const otherContext = await browser.newContext({ baseURL: origin });
   try {
-    const other = await otherContext.newPage(); await login(other);
+    const other = await otherContext.newPage(); await openEditor(other);
     await rename(page, '服务器保留的版本'); await page.locator('[data-action="save"]').click();
     await expect.poll(async () => title((await state(request)).workspace)).toBe('服务器保留的版本');
     const rejected = other.waitForResponse(response => response.url().endsWith('/api/workspace/commands') && response.status() === 409);
@@ -81,7 +77,7 @@ test('S14 两个编辑器竞争保存返回冲突，并保留落后编辑器的�
 });
 
 test('S14 网络保存失败后刷新仍可把本机修改恢复为新图', async ({ page, request }) => {
-  await login(page); const before = title((await state(request)).workspace);
+  await openEditor(page); const before = title((await state(request)).workspace);
   await page.route('**/api/workspace/commands', route => route.abort('failed'));
   await rename(page, '断网后要恢复的设备'); await page.locator('[data-action="save"]').click();
   await expect(page.locator('#draft-notice')).toBeVisible();
@@ -99,7 +95,7 @@ test('S14 网络保存失败后刷新仍可把本机修改恢复为新图', asyn
 });
 
 test('S14 慢响应期间的新编辑不被旧确认覆盖，后续自动保存最新画布', async ({ page, request }) => {
-  await login(page);
+  await openEditor(page);
   let release: (() => void) | undefined; let pending = false;
   await page.route('**/api/workspace/commands', async route => {
     if (!pending) { pending = true; await new Promise<void>(resolve => { release = resolve; }); }
@@ -118,7 +114,7 @@ test('S14 慢响应期间的新编辑不被旧确认覆盖，后续自动保存�
 test('S14 保存未确认时撤销回旧内容并切图，也会同步最终所见的撤销结果', async ({ page, request }) => {
   const second = sampleDocument('satellite'); second.name = '等待切换的另一张图';
   await command(request, { type: 'updateLibrary', library: { version: 1, activeId: seed.id, documents: [seed, second] } });
-  await login(page); const originalTitle = seed.topology.nodes[0].data.title;
+  await openEditor(page); const originalTitle = seed.topology.nodes[0].data.title;
   let release: (() => void) | undefined; let pending = false;
   await page.route('**/api/workspace/commands', async route => {
     if (!pending) { pending = true; await new Promise<void>(resolve => { release = resolve; }); }
@@ -144,7 +140,7 @@ test('S14 删除已提交但响应丢失时，重试切换剩余图并保留原�
   const remaining = sampleDocument('satellite'); remaining.name = '删除后保留的拓扑';
   await command(request, { type: 'updateLibrary', library: { version: 1, activeId: seed.id, documents: [seed, remaining] } });
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
-  await login(page); let discardedResponse = false;
+  await openEditor(page); let discardedResponse = false;
   await page.route('**/api/workspace/commands', async route => {
     const body = route.request().postDataJSON();
     if (!discardedResponse && body.command.type === 'updateLibrary' && !body.command.library.documents.some((doc: TopologyDocument) => doc.id === seed.id)) {
@@ -173,7 +169,7 @@ test('S14 子图导航等待确认期间屏蔽编辑快捷键，保留父图所�
   const child = sampleDocument('datacenter'); child.name = '慢保存后的子图';
   seed.topology.nodes[0].data.childTopologyId = child.id;
   await command(request, { type: 'updateLibrary', library: { version: 1, activeId: seed.id, documents: [seed, child] } });
-  await login(page); let release: (() => void) | undefined; let pending = false;
+  await openEditor(page); let release: (() => void) | undefined; let pending = false;
   await page.route('**/api/workspace/commands', async route => {
     if (!pending) { pending = true; await new Promise<void>(resolve => { release = resolve; }); }
     await route.continue();
@@ -214,7 +210,7 @@ test('S14 不读取旧浏览器存档或提示迁移，服务器库保留文件�
     localStorage.setItem('topology-workspace-v1', '{invalid old workspace');
     localStorage.setItem('station-x6-topology-v1', '{invalid old drawing');
   });
-  await login(page);
+  await openEditor(page);
   await expect(page.locator('#server-pending-notice')).toBeHidden();
   await page.locator('.topbar [data-action="server-storage"]').click();
   await expect(page.locator('[data-action="migrate-browser-library"], [data-action="export-browser-library"]')).toHaveCount(0);
@@ -227,7 +223,7 @@ test('S14 不读取旧浏览器存档或提示迁移，服务器库保留文件�
 
 test('S14 完整库文件导入保留模板、子图、草稿、历史和发布', async ({ page, request }) => {
   const source = backupFixture(), raw = JSON.stringify(source);
-  await login(page); await page.locator('.topbar [data-action="server-storage"]').click();
+  await openEditor(page); await page.locator('.topbar [data-action="server-storage"]').click();
   const choosing = page.waitForEvent('filechooser'); await page.locator('[data-action="import-server-library"]').click();
   await (await choosing).setFiles({ name: 'workspace-backup.json', mimeType: 'application/json', buffer: Buffer.from(raw) });
   await expect.poll(async () => (await state(request)).workspace.documents.length).toBe(3);
@@ -243,7 +239,7 @@ test('S14 服务器展示跟随当前发布、保留固定版本，断网可恢�
   let document = structuredClone(seed); document.topology.nodes[0].data.title = '服务端发布一';
   let result = await command(request, { type: 'publish', document, expectedPublicationRevision: 0, note: '第一版' });
   const first = result.workspace.publishing.entries.find(publication => publication.documentId === seed.id)!;
-  await login(page, `/viewer.html?published=${seed.id}`);
+  await page.goto(`/viewer.html?published=${seed.id}`);
   await expect(page.locator('body[data-published]')).toHaveAttribute('data-publication-revision', '1');
   const fixed = await context.newPage(); await fixed.goto(`/viewer.html?published=${seed.id}&revision=1&publication=${first.id}`);
   await expect(fixed.locator('[data-device-node="ant-01"]')).toContainText('服务端发布一');
@@ -263,15 +259,15 @@ test('S14 服务器展示跟随当前发布、保留固定版本，断网可恢�
   await expect(page.locator('#viewer-title')).toHaveText('发布版本不可用'); await fixed.close();
 });
 
-test('S14 Chrome 制作并保存，独立 WebKit 浏览器登录后读取同一服务器图', async ({ page, request }, testInfo) => {
+test('S14 Chrome 制作并保存，独立 WebKit 浏览器直接读取同一服务器图', async ({ page, request }, testInfo) => {
   test.skip(testInfo.project.name !== 'chrome' || process.platform === 'win32', '跨引擎验收由安装 WebKit 的 macOS/Linux Chrome 项目执行一次');
-  await login(page); await rename(page, 'Chrome 保存后由 WebKit 读取'); await page.locator('[data-action="save"]').click();
+  await openEditor(page); await rename(page, 'Chrome 保存后由 WebKit 读取'); await page.locator('[data-action="save"]').click();
   await expect.poll(async () => title((await state(request)).workspace)).toBe('Chrome 保存后由 WebKit 读取');
   // Playwright's test runner sets a default channel on its browser types.
   // Clear Chrome's channel explicitly when launching the second engine.
   const engine = await webkit.launch({ channel: undefined });
   try {
-    const context = await engine.newContext({ baseURL: origin }); const other = await context.newPage(); await login(other);
+    const context = await engine.newContext({ baseURL: origin }); const other = await context.newPage(); await openEditor(other);
     await expect(other.locator('[data-device-node="ant-01"]')).toContainText('Chrome 保存后由 WebKit 读取'); await context.close();
   } finally { await engine.close(); }
 });
