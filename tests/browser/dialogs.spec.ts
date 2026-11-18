@@ -20,7 +20,7 @@ test.beforeEach(async ({ page }) => {
 test('弹窗：说明和管理窗口只有一个关闭入口，重复打开不会残留确认操作', async ({ page }) => {
   for (const [selector, title] of [
     ['.topbar [data-action="help"]', '使用指南'],
-    ['.heading-actions [data-action="library"]', '拓扑库'],
+    ['.heading-actions [data-action="library"]', '打开拓扑'],
     ['[data-action="draft-history"]', '草稿与历史'],
     ['[data-action="export-options"]', '导出拓扑'],
     ['[data-action="manage-templates"]', '管理节点模板'],
@@ -30,7 +30,7 @@ test('弹窗：说明和管理窗口只有一个关闭入口，重复打开不�
   }
   await page.locator('[data-action="data-settings"]').click(); await footer(page, '数据接入设置', ['取消', '确定']);
   await page.keyboard.press('Escape');
-  await library(page); await footer(page, '拓扑库', ['关闭']);
+  await library(page); await footer(page, '打开拓扑', ['关闭']);
   await expect(page.locator('#modal [data-action="apply-data-settings"]')).toHaveCount(0);
 });
 
@@ -82,14 +82,14 @@ test('弹窗：确定执行原操作并保留校验，删除与重新读取可�
 
   await library(page); await page.locator('.document-card.current [data-document-action="rename"]').click();
   await page.locator('#metadata-name').fill('确认已保存的信息'); await page.locator('#modal .modal-footer').getByRole('button', { name: '确定', exact: true }).click();
-  await footer(page, '拓扑库', ['关闭']); await expect(page.locator('#page-title')).toHaveText('确认已保存的信息');
+  await footer(page, '打开拓扑', ['关闭']); await expect(page.locator('#page-title')).toHaveText('确认已保存的信息');
   await page.locator(`[data-document-action="delete"][data-document-id="${createdId}"]`).click();
   await footer(page, '删除拓扑', ['取消', '确定']); await close(page);
   expect((await stored(page)).documents).toHaveLength(2);
 
   await library(page); await page.locator(`[data-document-action="delete"][data-document-id="${createdId}"]`).click();
   await page.locator('#modal .modal-footer').getByRole('button', { name: '确定', exact: true }).click();
-  await footer(page, '拓扑库', ['关闭']); await close(page);
+  await footer(page, '打开拓扑', ['关闭']); await close(page);
   expect((await stored(page)).documents).toHaveLength(1);
   expect((await stored(page)).activeId).toBe(originalId); expect(await snapshot(page)).toEqual(before);
 

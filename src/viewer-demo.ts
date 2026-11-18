@@ -6,7 +6,7 @@ import { parseWorkspace, effectiveDocument, type Workspace } from './workspace';
 import { latestPublication, type TopologyPublication } from './publication';
 import type { TelemetryData } from './runtime-data';
 import { parseLinkData } from './link-state';
-import { isServerMode, serverFetch, showServerError } from './server-connection';
+import { isServerMode, viewerUrl, serverFetch, showServerError } from './server-connection';
 import './viewer-demo.css';
 
 async function startViewerDemo() {
@@ -77,7 +77,7 @@ async function navigateTopology(event: TopologyNavigateEvent) {
     const target = state.documents.find(document => document.id === event.documentId);
     if (!target) throw new Error('子拓扑不存在，请导入目标配置或重新绑定');
     if (publishedId && !latestPublication(state.publishing.entries, event.documentId)) throw new Error('子拓扑尚未发布，请先在制作工具中发布');
-    const url = new URL(location.href); url.search = '';
+    const url = viewerUrl();
     url.searchParams.set(publishedId ? 'published' : 'document', event.documentId);
     if (!publishedId && new URLSearchParams(location.search).get('draft') === '1') url.searchParams.set('draft', '1');
     url.searchParams.set('from', event.fromDocumentId);
@@ -95,7 +95,7 @@ if (parentDocument) {
   const button = document.createElement('button'); button.className = 'demo-back'; button.textContent = '‹ 返回上级'; button.id = 'viewer-back';
   button.onclick = () => {
     if (document.referrer.startsWith(location.origin + '/') && history.length > 1) { history.back(); return; }
-    const url = new URL(location.href); url.search = ''; url.searchParams.set(publishedId ? 'published' : 'document', parentDocument);
+    const url = viewerUrl(); url.searchParams.set(publishedId ? 'published' : 'document', parentDocument);
     const params = new URLSearchParams(location.search);
     if (params.get('parentRevision')) url.searchParams.set('revision', params.get('parentRevision')!);
     if (params.get('parentPublication')) url.searchParams.set('publication', params.get('parentPublication')!);

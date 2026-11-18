@@ -16,6 +16,28 @@ test('宽屏顶部合并为三行，窄屏可访问页面操作', async ({ page 
   expect(title.y + title.height / 2).toBeGreaterThan(actions.y);
   expect(title.y + title.height / 2).toBeLessThan(actions.y + actions.height);
   const heading = await box('.panel-heading'), toolbar = await box('.canvas-toolbar');
+  const mode = page.locator('#data-mode');
+  for (const [controls, neighbor] of [
+    ['#data-mode', '.canvas-command-bar [data-action="export-options"]'],
+    ['#edit-tools select', '#edit-tools [data-action="add-note"]'],
+  ]) {
+    const metrics = (el: Element) => {
+      const css = getComputedStyle(el);
+      return [el.getBoundingClientRect().height, css.fontSize, css.fontFamily, css.borderRadius];
+    };
+    const expected = await page.locator(neighbor).evaluate(metrics);
+    for (const control of await page.locator(controls).all()) {
+      expect(await control.evaluate(metrics)).toEqual(expected);
+    }
+  }
+  const panel = await box('.topology-panel');
+  await page.screenshot({ path: test.info().outputPath('toolbar.png'), clip: { x: panel.x, y: panel.y, width: panel.width, height: 108 } });
+  await expect(mode).toHaveCSS('font-size', '14px');
+  await mode.click();
+  await expect(mode.locator('option').first()).toHaveCSS('font-size', '14px');
+  expect(await mode.locator('option').first().evaluate(el => getComputedStyle(el).fontFamily))
+    .toBe(await mode.evaluate(el => getComputedStyle(el).fontFamily));
+  await page.keyboard.press('Escape');
   expect(Math.abs(heading.y - toolbar.y)).toBeLessThan(4);
   await expect(page.locator('#edit-tools')).toBeVisible();
   const rf = page.locator('#canvas-wrap [data-filter="rf"]');
@@ -33,6 +55,12 @@ test('宽屏顶部合并为三行，窄屏可访问页面操作', async ({ page 
     });
     expect(space).toBeGreaterThanOrEqual(0);
   }
+  const status = page.locator('#device-status');
+  await status.focus();
+  await page.keyboard.press('Space');
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await expect(status).toHaveValue('offline');
   await page.locator('.mode-switch [data-action="monitor"]').click();
   await expect(page.locator('#edit-tools')).toBeHidden();
   await page.setViewportSize({ width: 390, height: 844 });

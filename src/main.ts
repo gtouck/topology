@@ -10,7 +10,7 @@ import { registerTopologyShapes, addRenderedNode, updateNodeGeometry, edgeLabels
 import { categories, newId, parseDocument, sampleDocument, templatesFromDefinitions, definitionsFromTemplates, installEditorTemplates, type NodeTemplate, type TopologyDocument } from './document';
 import { LIBRARY_KEY, duplicateDocument, removeDocument, emptyLibrary, type TopologyLibrary } from './library';
 import { RemoteWorkspace, type WorkspaceAccess } from './workspace-client';
-import { isServerMode, serverFetch, retryServerConnection } from './server-connection';
+import { viewerUrl, hasServerStorage, isServerMode, serverFetch, retryServerConnection } from './server-connection';
 import { ServerRecovery } from './server-recovery';
 import { parseWorkspaceImport } from '../shared/workspace-import';
 import { WorkspaceStore, WorkspaceConflict, documentSignature, type Workspace, type LocalVersion } from './workspace';
@@ -72,6 +72,8 @@ let workspace: WorkspaceAccess | undefined;
 const serverMode = isServerMode();
 let recoveryCopies: ServerRecovery | undefined;
 let pendingSaves = 0;
+let restoring = false;
+let pendingServerCopy: { sourceId: string; targetId: string } | undefined;
 let storageActionBusy = false;
 let draftSaveTimer: ReturnType<typeof setTimeout>;
 let draftSignature = '';
@@ -110,8 +112,8 @@ $('#app').innerHTML = `
     <button class="icon-button drawer-close" data-action="close-sidebar" aria-label="关闭节点库">${icon('X')}</button>
     <a class="brand" href="/" aria-label="Topology 首页"><span class="brand-mark">${icon('Network', 25)}</span><span>topology<span class="brand-dot">.</span><small>拓扑制作工作台</small></span></a>
     <div class="workspace-label">WORKSPACE <span>01</span></div>
-    <button class="station-picker" data-action="library" title="打开拓扑库"><span class="station-avatar">${icon('Network', 17)}</span><span><strong>当前拓扑</strong><small>本地拓扑库</small></span>${icon('ChevronDown', 14)}</button>
-    <div class="nav-label">工作空间</div><button class="nav-item" data-action="library" aria-label="拓扑库" title="拓扑库">${icon('Layers')}<span>拓扑库</span><span class="nav-shortcut" id="library-count">1</span></button>
+    <button class="station-picker" data-action="library" title="打开拓扑"><span class="station-avatar">${icon('Network', 17)}</span><span><strong>当前拓扑</strong><small>${serverMode ? '服务器' : '此浏览器'}</small></span>${icon('ChevronDown', 14)}</button>
+    <div class="nav-label">工作空间</div><button class="nav-item" data-action="library" aria-label="打开拓扑" title="打开拓扑">${icon('Layers')}<span>打开拓扑</span><span class="nav-shortcut" id="library-count">1</span></button>
     <nav>
       <button class="nav-item active" data-action="monitor" aria-label="拓扑查看" title="拓扑查看">${icon('LayoutDashboard')}<span>拓扑查看</span><span class="nav-dot"></span></button>
       <button class="nav-item" data-action="edit" aria-label="拓扑编辑" title="拓扑编辑">${icon('Cable')}<span>拓扑编辑</span><span class="nav-shortcut">E</span></button>
@@ -123,14 +125,14 @@ $('#app').innerHTML = `
   <div id="sidebar-resizer" class="panel-resizer sidebar-resizer" role="separator" tabindex="0" aria-label="调整节点库宽度" aria-orientation="vertical" aria-controls="sidebar" aria-valuemin="180" aria-valuemax="320" aria-valuenow="208" title="拖动调宽；方向键微调；双击恢复默认"></div>
   <button id="sidebar-backdrop" class="sidebar-backdrop" aria-label="关闭节点库" hidden></button>
   <div class="workspace">
-    <header class="topbar"><div class="topbar-navigation"><button class="icon-button" data-action="toggle-sidebar" aria-controls="sidebar" aria-expanded="true" title="收起节点库" aria-label="收起节点库">${icon('PanelLeft')}</button><span id="navigation-trail" class="navigation-trail" hidden><button class="button" data-action="navigation-back" title="\u8fd4\u56de\u4e0a\u7ea7\u62d3\u6251">‹ <span id="navigation-parent"></span></button></span><div class="breadcrumb"><span>工作空间</span>${icon('ChevronRight', 14)}<h1 id="page-title"><span id="crumb-document">当前拓扑</span></h1>${icon('ChevronRight', 14)}<strong id="crumb-mode">拓扑查看</strong></div></div><div class="heading-actions"><button class="button" data-action="library">${icon('Layers', 15)}拓扑库</button><div class="mode-switch" role="group" aria-label="界面模式"><button data-action="monitor" class="active">${icon('Activity', 16)}查看</button><button data-action="edit">${icon('PencilRuler', 16)}编辑</button></div><button class="button primary" data-action="save">${icon('Save', 16)}<span>保存布局</span></button></div><div class="topbar-right">${serverMode ? button('server-storage', '服务器拓扑库与本机恢复', 'Layers', '服务器库') : ''}${button('help', '使用指南', 'HelpCircle')}</div></header>
+    <header class="topbar"><div class="topbar-navigation"><button class="icon-button" data-action="toggle-sidebar" aria-controls="sidebar" aria-expanded="true" title="收起节点库" aria-label="收起节点库">${icon('PanelLeft')}</button><span id="navigation-trail" class="navigation-trail" hidden><button class="button" data-action="navigation-back" title="\u8fd4\u56de\u4e0a\u7ea7\u62d3\u6251">‹ <span id="navigation-parent"></span></button></span><div class="breadcrumb"><span>${serverMode ? '服务器' : '此浏览器'}</span>${icon('ChevronRight', 14)}<h1 id="page-title"><span id="crumb-document">当前拓扑</span></h1>${icon('ChevronRight', 14)}<strong id="crumb-mode">拓扑查看</strong></div></div><div class="heading-actions"><button class="button" data-action="library">${icon('Layers', 15)}打开拓扑</button><div class="mode-switch" role="group" aria-label="界面模式"><button data-action="monitor" class="active">${icon('Activity', 16)}查看</button><button data-action="edit">${icon('PencilRuler', 16)}编辑</button></div><button class="button primary" data-action="save">${icon('Save', 16)}<span>${serverMode ? '保存到服务器' : '保存到本机文件'}</span></button></div><div class="topbar-right">${serverMode ? button('restore-server', '从服务器恢复当前拓扑', 'RotateCcw', '从服务器恢复') : ''}${button('help', '使用指南', 'HelpCircle')}</div></header>
     <main>
 
       <section class="topology-panel" aria-label="拓扑画布">
         <div class="canvas-command-bar">
           <div class="panel-heading"><div class="panel-title"><span class="panel-symbol">${icon('Network', 18)}</span><h2>拓扑画布</h2><span class="tag">通用拓扑</span></div><div class="workspace-summary" aria-label="拓扑计数"><span><strong id="stat-total">0</strong> 节点</span><span><strong id="stat-links">0</strong> 链路</span></div><div class="panel-heading-actions">
             <div class="canvas-action-group" role="group" aria-label="草稿"><span id="save-status" class="save-status">${icon('Check', 13)}示例布局</span>${button('draft-history', '草稿与历史', 'Clock3')}</div>
-            <div class="canvas-action-group" role="group" aria-label="文件">${button('import', '导入 JSON', 'Download', '导入')}${button('export-options', '导出拓扑', 'Upload', '导出')}</div>
+            <div class="canvas-action-group" role="group" aria-label="文件">${serverMode ? button('save-file', '保存到本机文件', 'Download', '保存到本机文件') : ''}${!serverMode && hasServerStorage() ? button('copy-to-server', '将当前拓扑另存到服务器', 'Upload', '另存到服务器') : ''}${button('export-options', '导出拓扑', 'Upload', '导出')}</div>
             <div class="canvas-action-group" role="group" aria-label="版本与展示">${button('publication', '发布与版本', 'Layers', '发布与版本')}<span id="publication-label" class="publication-label"></span>${button('viewer', '在独立展示页打开', 'ExternalLink')}</div>
           </div></div>
           <div class="canvas-toolbar"><div class="toolbar-right"><span class="live-label" id="live-label"><i></i>模拟实时</span><span class="toolbar-separator"></span><select id="data-mode" aria-label="数据模式"><option value="simulation">模拟数据</option><option value="external">宿主数据</option></select>${button('data-settings', '数据接入设置', 'Settings')}${button('pause', '暂停模拟数据', 'Pause')}${button('outage', '模拟节点离线', 'Unplug', '离线演示', 'subtle')}</div>${button('fullscreen', '全屏查看', 'Maximize')}</div>
@@ -349,7 +351,7 @@ function updateSaveStatus() {
   // During an acknowledged delete the canvas may still show its recovery copy.
   let draft;
   try { draft = workspace?.document(activeDocument.id).draft; } catch { draft = undefined; }
-  const label = storageError ? '草稿保存失败' : pendingSaves ? '正在保存到服务器…' : dirty && current === draftSignature ? `草稿已自动保存${serverMode ? '到服务器' : ''} ${draft ? time(new Date(draft.savedAt)) : ''}` : dirty ? '有修改 · 等待自动保存' : serverMode ? '布局已保存到服务器' : '布局已保存';
+  const label = storageError ? '草稿保存失败' : pendingSaves ? '正在保存到服务器…' : dirty && current === draftSignature ? `草稿已自动保存${serverMode ? '到服务器' : '到浏览器'} ${draft ? time(new Date(draft.savedAt)) : ''}` : dirty ? '有修改 · 等待自动保存' : serverMode ? '布局已保存到服务器' : '布局已保存到浏览器';
   $('#save-status').innerHTML = `${icon(storageError ? 'CircleAlert' : dirty ? 'Clock3' : 'Check', 13)}${label}`;
   $('#save-status').classList.toggle('dirty', dirty);
   $('#save-status').classList.toggle('error', !!storageError);
@@ -755,6 +757,7 @@ function scheduleDraftSave() {
 }
 function hasUnconfirmedWrite() { return pendingSaves > 0 || (workspace instanceof RemoteWorkspace && workspace.hasPendingRequest); }
 function saveDraftNow(force = false) {
+  if (restoring) return false;
   clearTimeout(draftSaveTimer);
   if (!workspace || storageConflict) return false;
   const current = captureDocument(), signature = documentSignature(current);
@@ -898,7 +901,7 @@ async function showLibrary() {
   finishGroupDrag(); flushHistory(); await saveDraftNow();
   const categoryOptions = [...new Set(documentsForLibrary().map((doc) => doc.category))].sort((a, b) => categoryLabel(a).localeCompare(categoryLabel(b), 'zh-CN'));
   if (!categoryOptions.includes(libraryCategory)) libraryCategory = '';
-  showModal('拓扑库', `<div class="library-dialog-heading"><p>管理拓扑与草稿，按布局缩略图快速辨认。</p><button class="button primary" data-action="new-document">${icon('Plus', 15)}新建拓扑</button></div><div class="library-filters"><label class="library-search">${icon('Search', 16)}<input id="library-search" type="search" aria-label="搜索拓扑" placeholder="搜索名称、说明或分类" value="${esc(libraryQuery)}" /></label><label class="field">分类<select id="library-category"><option value="">全部分类</option>${categoryOptions.map((category) => `<option value="${esc(category)}" ${category === libraryCategory ? 'selected' : ''}>${esc(categoryLabel(category))}</option>`).join('')}</select></label><label class="field">排序<select id="library-sort"><option value="modified" ${librarySort === 'modified' ? 'selected' : ''}>最近修改</option><option value="name" ${librarySort === 'name' ? 'selected' : ''}>名称</option></select></label></div><div class="library-result-summary"><span id="library-result-count" role="status" aria-live="polite"></span><button class="text-button" data-action="clear-library-filters">清除筛选</button></div><div class="document-grid" id="library-results"></div>`);
+  showModal('打开拓扑', `<div class="library-dialog-heading"><p>${serverMode ? '从服务器打开' : '从此浏览器打开'}</p><button class="button" data-action="import">从本机打开文件</button>${serverMode ? '<button class="button" data-action="browse-local">浏览此浏览器的拓扑</button>' : hasServerStorage() ? '<button class="button" data-action="browse-server">从服务器打开</button>' : ''}${serverMode ? '<button class="text-button" data-action="server-storage">整库备份文件</button>' : ''}<button class="button primary" data-action="new-document">${icon('Plus', 15)}新建拓扑</button></div><div class="library-filters"><label class="library-search">${icon('Search', 16)}<input id="library-search" type="search" aria-label="搜索拓扑" placeholder="搜索名称、说明或分类" value="${esc(libraryQuery)}" /></label><label class="field">分类<select id="library-category"><option value="">全部分类</option>${categoryOptions.map((category) => `<option value="${esc(category)}" ${category === libraryCategory ? 'selected' : ''}>${esc(categoryLabel(category))}</option>`).join('')}</select></label><label class="field">排序<select id="library-sort"><option value="modified" ${librarySort === 'modified' ? 'selected' : ''}>最近修改</option><option value="name" ${librarySort === 'name' ? 'selected' : ''}>名称</option></select></label></div><div class="library-result-summary"><span id="library-result-count" role="status" aria-live="polite"></span><button class="text-button" data-action="clear-library-filters">清除筛选</button></div><div class="document-grid" id="library-results"></div>`);
   $('#modal').classList.add('library-modal');
   $('#library-search').addEventListener('input', (event) => { libraryQuery = (event.target as HTMLInputElement).value; renderLibraryResults(); });
   $('#library-category').addEventListener('change', (event) => { libraryCategory = (event.target as HTMLSelectElement).value; renderLibraryResults(); });
@@ -921,7 +924,7 @@ function updatePublicationLabel() {
   label.textContent = current ? `r${current.revision}` : '未发布';
 }
 function publicationUrl(id: string, revision?: number, publicationId?: string) {
-  const url = new URL('./viewer.html', location.href); url.searchParams.set('published', id);
+  const url = viewerUrl(); url.searchParams.set('published', id);
   if (revision !== undefined) url.searchParams.set('revision', String(revision));
   if (publicationId) url.searchParams.set('publication', publicationId);
   return url.href;
@@ -930,7 +933,7 @@ async function showPublication() {
   finishGroupDrag(); flushHistory(); await saveDraftNow(); if (!workspace) return;
   const current = workspace.published(activeDocument.id), entries = workspace.publications(activeDocument.id);
   const changed = !current || documentSignature(current.document) !== documentSignature(captureDocument());
-  showModal('发布与版本', `<p class="modal-description">${serverMode ? '发布保存在服务器，其他浏览器可直接查看。' : '发布保存在当前浏览器。'}自动草稿和“保存布局”不影响已发布展示；跨软件使用可导出发布配置或接入宿主存储。</p><div class="publication-summary"><strong>${current ? `当前发布 r${current.revision}` : '尚未发布'}</strong><span>${changed ? '当前草稿含未发布内容' : '草稿与当前发布内容一致'}</span><button class="button" data-action="preview-published" ${current ? '' : 'disabled'}>打开当前发布</button><button class="button" data-action="export-published" ${current ? '' : 'disabled'}>导出发布配置</button></div><input id="publication-expected-revision" type="hidden" value="${current?.revision ?? 0}"/><label class="field">本次发布说明<textarea id="publication-note" maxlength="500" rows="2" placeholder="例如：补充机房业务网连接"></textarea></label><h3>发布历史</h3><p class="field-hint">回滚将创建新的发布版本，不覆盖草稿。每图最多保留 10 版，容量不足时清理较早历史，当前发布始终保留。</p><div class="publication-list">${entries.map(p => `<article class="publication-entry" data-publication-id="${esc(p.id)}"><div><strong>r${p.revision}${current?.id === p.id ? ' · 当前发布' : ''}</strong><time>${esc(new Date(p.publishedAt).toLocaleString('zh-CN'))}</time></div><p>${esc(p.note || '无发布说明')}</p><small>${p.document.topology.nodes.length} 个节点 · ${p.document.topology.edges.length} 条连接${p.rollbackOf ? ` · 回滚来源 ${esc(p.rollbackOf)}` : ''}</small><div class="publication-actions"><button class="button" data-publication-action="preview" data-publication-revision="${p.revision}">查看此版</button><button class="button" data-publication-action="rollback" data-publication-id="${esc(p.id)}" ${p.id === current?.id ? 'disabled' : ''}>回滚到此版</button></div></article>`).join('') || '<p class="muted">还没有发布版本。发布当前配置后，展示入口才能使用。</p>'}</div>`, { action: 'publish-current' });
+  showModal('发布与版本', `<p class="modal-description">${serverMode ? '发布保存在服务器，其他浏览器可直接查看。' : '发布保存在当前浏览器。'}自动保存草稿和手动保存拓扑均不改变已发布版本；跨软件使用可导出发布配置或接入宿主存储。</p><div class="publication-summary"><strong>${current ? `当前发布 r${current.revision}` : '尚未发布'}</strong><span>${changed ? '当前草稿含未发布内容' : '草稿与当前发布内容一致'}</span><button class="button" data-action="preview-published" ${current ? '' : 'disabled'}>打开当前发布</button><button class="button" data-action="export-published" ${current ? '' : 'disabled'}>导出发布配置</button></div><input id="publication-expected-revision" type="hidden" value="${current?.revision ?? 0}"/><label class="field">本次发布说明<textarea id="publication-note" maxlength="500" rows="2" placeholder="例如：补充机房业务网连接"></textarea></label><h3>发布历史</h3><p class="field-hint">回滚将创建新的发布版本，不覆盖草稿。每图最多保留 10 版，容量不足时清理较早历史，当前发布始终保留。</p><div class="publication-list">${entries.map(p => `<article class="publication-entry" data-publication-id="${esc(p.id)}"><div><strong>r${p.revision}${current?.id === p.id ? ' · 当前发布' : ''}</strong><time>${esc(new Date(p.publishedAt).toLocaleString('zh-CN'))}</time></div><p>${esc(p.note || '无发布说明')}</p><small>${p.document.topology.nodes.length} 个节点 · ${p.document.topology.edges.length} 条连接${p.rollbackOf ? ` · 回滚来源 ${esc(p.rollbackOf)}` : ''}</small><div class="publication-actions"><button class="button" data-publication-action="preview" data-publication-revision="${p.revision}">查看此版</button><button class="button" data-publication-action="rollback" data-publication-id="${esc(p.id)}" ${p.id === current?.id ? 'disabled' : ''}>回滚到此版</button></div></article>`).join('') || '<p class="muted">还没有发布版本。发布当前配置后，展示入口才能使用。</p>'}</div>`, { action: 'publish-current' });
   $('#modal').classList.add('publication-modal');
 }
 function handlePublicationFailure(error: unknown) {
@@ -985,7 +988,7 @@ async function openIndependentViewer(id: string) {
   const opened = window.open('about:blank', '_blank');
   if (opened) opened.opener = null;
   if (!(await saveDraftNow())) { opened?.close(); return; }
-  const url = new URL('./viewer.html', window.location.href); url.searchParams.set('document', id);
+  const url = viewerUrl(); url.searchParams.set('document', id);
   url.searchParams.set('draft', '1');
   if (opened) opened.location.href = url.href;
   else toast('浏览器阻止了新窗口，请允许本站打开展示页', true);
@@ -1013,6 +1016,81 @@ async function handleDocumentAction(action: string, id: string) {
   }
 }
 
+function switchWorkspace(local: boolean, documentId?: string) {
+  const url = new URL(location.href);
+  if (local) url.searchParams.set('workspace', 'local'); else url.searchParams.delete('workspace');
+  if (documentId) url.searchParams.set('openDocument', documentId); else url.searchParams.set('browse', '1');
+  location.assign(url.href);
+}
+
+async function browseServer() {
+  if (hasServerStorage() && await saveDraftNow()) switchWorkspace(false);
+}
+
+async function restoreFromServer() {
+  const previous = workspace;
+  if (!(previous instanceof RemoteWorkspace)) return;
+  finishGroupDrag(); flushHistory();
+  clearTimeout(draftSaveTimer);
+  restoring = true;
+  try {
+    const current = captureDocument();
+    const latest = await previous.readLatest();
+    const state = latest.select(current.id);
+    if (!state.documents.some(doc => doc.id === current.id)) throw new Error('服务器上已没有这张拓扑，当前画布已保留');
+    if (documentSignature(current) !== draftSignature || previous.hasPendingRequest) {
+      if (!recoveryCopies) throw new Error('无法保留未同步修改，请先保存到本机文件');
+      recoveryCopies.save(current, draftSignature);
+      recoveryCopies = new ServerRecovery(localStorage);
+    }
+    workspace = latest;
+    adoptWorkspace(state);
+    openDocument(current.id, { preserveTrail: true, fit: false });
+    updateServerNotice();
+    toast('已从服务器恢复当前拓扑');
+  } finally {
+    restoring = false;
+    if (workspace === previous) scheduleDraftSave();
+  }
+}
+
+async function browseLocal() {
+  if (serverMode && await saveDraftNow()) switchWorkspace(true);
+}
+
+async function openFileDocument(parsed: TopologyDocument) {
+  if (!(await saveDraftNow())) return;
+  const local = serverMode ? new WorkspaceStore(localStorage) : workspace;
+  if (!local) throw new Error('浏览器存储不可用，无法打开本机文件');
+  const library = local.snapshot();
+  const doc = library.documents.some(d => d.id === parsed.id)
+    ? { ...parsed, id: newId(), name: `${parsed.name.slice(0, 96)} 导入` } : parsed;
+  const next = { version: library.version, activeId: doc.id, documents: [...library.documents, doc] };
+  if (serverMode) { await local.updateLibrary(next); switchWorkspace(true, doc.id); return; }
+  if (!(await commitLibrary(next))) return;
+  openDocument(doc.id);
+  $<HTMLDialogElement>('#modal').close();
+  toast('已从本机打开，草稿保存在此浏览器');
+}
+
+async function copyToServer() {
+  if (serverMode || !hasServerStorage() || !(await saveDraftNow())) return;
+  $('#app').inert = true;
+  const current = captureDocument();
+  const remote = await RemoteWorkspace.connect(serverFetch);
+  const library = remote.snapshot();
+  const pending = pendingServerCopy;
+  const id = pending?.sourceId === current.id ? pending.targetId : current.id;
+  const existing = library.documents.find(doc => doc.id === id);
+  if (pending?.sourceId === current.id && existing && documentSignature(existing) === documentSignature({ ...current, id })) {
+    switchWorkspace(false, id); return;
+  }
+  const doc = { ...current, id: existing ? newId() : id };
+  pendingServerCopy = { sourceId: current.id, targetId: doc.id };
+  await remote.updateLibrary({ version: library.version, activeId: doc.id, documents: [...library.documents, doc] });
+  switchWorkspace(false, doc.id);
+}
+
 function updateServerNotice() {
   if (!serverMode) return;
   try {
@@ -1024,7 +1102,7 @@ function updateServerNotice() {
 function showServerStorage() {
   if (!(workspace instanceof RemoteWorkspace)) return;
   const entries = recoveryCopies?.entries() || [];
-  showModal('服务器拓扑库', `<p class="modal-description">文档、模板、草稿、历史与发布版本保存在服务器。其他浏览器访问同一服务器即可继续使用。运行参数仍由宿主系统接入。</p><div class="server-storage-summary"><strong>${library.documents.length} 张拓扑</strong><span>库版本 ${workspace.serverRevision}</span></div><div class="server-storage-actions"><button class="button" data-action="export-server-library">导出完整拓扑库</button><button class="button" data-action="import-server-library">导入完整库备份</button><button class="button" data-action="storage-reload">重新读取服务器</button></div><input id="server-library-file" type="file" accept=".json,application/json" hidden /><p class="modal-description">导入完整库备份会保留文档、草稿、历史和发布记录；同 ID 内容不一致时拒绝导入。</p><p id="server-storage-error" role="alert"></p><h3>本机恢复副本</h3><p class="modal-description">网络中断或关闭页面前保留的未确认修改。恢复为新图可保留服务器当前内容；确认无用后可移除副本。</p>${entries.map(entry => `<article class="server-recovery-entry" data-recovery-key="${esc(entry.key)}"><strong>${esc(entry.document.name)}</strong><p>${esc(new Date(entry.savedAt).toLocaleString('zh-CN'))} · ${entry.document.topology.nodes.length} 个节点</p><div class="server-storage-actions"><button class="button" data-recovery-action="copy">恢复为新图</button><button class="button" data-recovery-action="export">导出副本</button><button class="button" data-recovery-action="delete">移除副本</button></div></article>`).join('') || '<p class="muted">没有待处理的本机恢复副本。</p>'}`);
+  showModal('整库备份与本机副本', `<p class="modal-description">文档、模板、草稿、历史与发布版本保存在服务器。其他浏览器访问同一服务器即可继续使用。运行参数仍由宿主系统接入。</p><div class="server-storage-summary"><strong>${library.documents.length} 张拓扑</strong><span>库版本 ${workspace.serverRevision}</span></div><div class="server-storage-actions"><button class="button" data-action="export-server-library">导出完整拓扑库</button><button class="button" data-action="import-server-library">导入完整库备份</button><button class="button" data-action="storage-reload">重新读取服务器</button></div><input id="server-library-file" type="file" accept=".json,application/json" hidden /><p class="modal-description">导入完整库备份会保留文档、草稿、历史和发布记录；同 ID 内容不一致时拒绝导入。</p><p id="server-storage-error" role="alert"></p><h3>本机恢复副本</h3><p class="modal-description">网络中断或关闭页面前保留的未确认修改。恢复为新图可保留服务器当前内容；确认无用后可移除副本。</p>${entries.map(entry => `<article class="server-recovery-entry" data-recovery-key="${esc(entry.key)}"><strong>${esc(entry.document.name)}</strong><p>${esc(new Date(entry.savedAt).toLocaleString('zh-CN'))} · ${entry.document.topology.nodes.length} 个节点</p><div class="server-storage-actions"><button class="button" data-recovery-action="copy">恢复为新图</button><button class="button" data-recovery-action="export">导出副本</button><button class="button" data-recovery-action="delete">移除副本</button></div></article>`).join('') || '<p class="muted">没有待处理的本机恢复副本。</p>'}`);
   $<HTMLInputElement>('#server-library-file').onchange = async event => {
     const input = event.target as HTMLInputElement, file = input.files?.[0]; if (!file) return;
     await runStorageAction(async () => {
@@ -1068,7 +1146,7 @@ async function runStorageAction(action: () => unknown) {
   catch (error) { toast(error instanceof Error ? error.message : '操作失败，请重试', true); }
   finally { storageActionBusy = false; $('#app').inert = false; }
 }
-const storageActions = new Set(['open-child-topology', 'navigation-back', 'publication', 'publish-current', 'draft-history', 'library', 'create-document', 'apply-document-info']);
+const storageActions = new Set(['open-child-topology', 'navigation-back', 'publication', 'publish-current', 'draft-history', 'library', 'create-document', 'apply-document-info', 'browse-server', 'browse-local', 'copy-to-server', 'restore-server']);
 function runAction(action: string) {
   if (!actions[action] || storageActionBusy) return;
   if (storageActions.has(action)) void runStorageAction(actions[action]);
@@ -1366,6 +1444,7 @@ async function exportTopology(format: 'json' | 'svg' | 'png' | 'html') {
 }
 
 const actions: Record<string, () => unknown> = {
+  'restore-server': restoreFromServer,
   'server-storage': showServerStorage,
   'export-server-library': () => { if (workspace) downloadBlob(new Blob([JSON.stringify(workspace.snapshot(), null, 2)], { type: 'application/json' }), 'topology-workspace.json'); },
   'import-server-library': () => $<HTMLInputElement>('#server-library-file').click(),
@@ -1490,7 +1569,15 @@ const actions: Record<string, () => unknown> = {
   },
   monitor: () => setMode('monitor'), edit: () => setMode('edit'), deselect: () => selectCell(null),
   fit: fitGraph, 'zoom-in': () => graph.zoom(.1), 'zoom-out': () => graph.zoom(-.1),
-  save: async () => { if (await persistCurrent()) toast('当前拓扑已保存到拓扑库'); },
+  save: async () => {
+    const saved = await persistCurrent();
+    if (!serverMode) await exportTopology('json');
+    else if (saved) toast('当前拓扑已保存到服务器');
+  },
+  'save-file': () => exportTopology('json'),
+  'browse-server': browseServer,
+  'browse-local': browseLocal,
+  'copy-to-server': copyToServer,
   export: () => { void exportTopology('json'); },
   import: () => $<HTMLInputElement>('#import-file').click(),
   undo: () => { if (mode !== 'edit') return; finishGroupDrag(); flushHistory(); const previous = editorHistory.undo(); if (!previous) return; applyEditorDocument(previous); scheduleDraftSave(); updateHistoryButtons(); toast('已撤销上一步'); },
@@ -1590,7 +1677,7 @@ const actions: Record<string, () => unknown> = {
     else panel.requestFullscreen().catch(() => toast('浏览器未允许全屏，可使用浏览器全屏功能', true));
   },
   help: () => {
-    showModal('使用指南', `<p class="modal-description">这是用于制作和复用拓扑的工作台。编辑节点与连接，在查看模式下验证参数及状态。</p><ol class="help-list"><li><strong>编辑布局</strong><p>切换“拓扑编辑”。点击或拖入左侧节点；拖动节点时会按 10 px 网格吸附。</p></li><li><strong>连接节点</strong><p>从节点边缘的彩色端口拖向另一个同色端口。紫色 RF、金色 IF、绿色以太网。网络允许形成环路，禁止节点连到自身。</p></li><li><strong>多选与复制</strong><p>使用框选工具或按住 Ctrl、⌘、Shift 点选节点。Ctrl / ⌘ C / V 复制粘贴，Ctrl / ⌘ D 创建副本。内部连线随节点复制；副本生成新的业务对象 ID，需重新确认绑定。拖动已选节点整体移动，方向键微移，Shift 加速。</p></li><li><strong>调整走线</strong><p>点击连线，拖动圆点或线段中间的绿色手柄。点击线条增加拐点，双击拐点删除。走线采用手动控制，拖动节点后可按需调整邻接线段。</p></li><li><strong>对齐与锁定</strong><p>工具栏和右键菜单支持六种对齐、等距分布和指定间距；锁定节点会跳过移动及批量删除，所有批量操作可一步撤销。</p></li><li><strong>工作区与属性</strong><p>顶部左侧按钮折叠节点库，画布右上角按钮折叠属性栏。拖动侧栏分隔线调整宽度，方向键微调，双击恢复默认。属性按分区展开，输入错误会就地提示。</p></li><li><strong>保存与恢复</strong><p>编辑停止后自动保存草稿，刷新或切图自动恢复；“保存布局”建立手动保存版本。“草稿与历史”可恢复旧版本，恢复操作可撤销。“导出 / 导入”用 JSON 迁移配置。</p></li><li><strong>查看模式</strong><p>每两秒更新模拟参数，布局保持不变。点击节点查看详情；点击“离线演示”验证状态变化。</p></li></ol><div class="shortcut-list"><span>Ctrl / ⌘ S <b>保存</b></span><span>Ctrl / ⌘ Z <b>撤销</b></span><span>Delete <b>删除选中</b></span><span>Esc <b>取消选择</b></span><span>E / M <b>编辑 / 查看</b></span></div><button class="button" data-action="reset">${icon('RotateCcw', 15)}恢复示例拓扑</button>`);
+    showModal('使用指南', `<p class="modal-description">这是用于制作和复用拓扑的工作台。编辑节点与连接，在查看模式下验证参数及状态。</p><ol class="help-list"><li><strong>编辑布局</strong><p>切换“拓扑编辑”。点击或拖入左侧节点；拖动节点时会按 10 px 网格吸附。</p></li><li><strong>连接节点</strong><p>从节点边缘的彩色端口拖向另一个同色端口。紫色 RF、金色 IF、绿色以太网。网络允许形成环路，禁止节点连到自身。</p></li><li><strong>多选与复制</strong><p>使用框选工具或按住 Ctrl、⌘、Shift 点选节点。Ctrl / ⌘ C / V 复制粘贴，Ctrl / ⌘ D 创建副本。内部连线随节点复制；副本生成新的业务对象 ID，需重新确认绑定。拖动已选节点整体移动，方向键微移，Shift 加速。</p></li><li><strong>调整走线</strong><p>点击连线，拖动圆点或线段中间的绿色手柄。点击线条增加拐点，双击拐点删除。走线采用手动控制，拖动节点后可按需调整邻接线段。</p></li><li><strong>对齐与锁定</strong><p>工具栏和右键菜单支持六种对齐、等距分布和指定间距；锁定节点会跳过移动及批量删除，所有批量操作可一步撤销。</p></li><li><strong>工作区与属性</strong><p>顶部左侧按钮折叠节点库，画布右上角按钮折叠属性栏。拖动侧栏分隔线调整宽度，方向键微调，双击恢复默认。属性按分区展开，输入错误会就地提示。</p></li><li><strong>保存与恢复</strong><p>“打开拓扑”可选择本机文件或当前位置的图。保存到本机文件会下载可编辑的 JSON。服务器上的图自动保存到服务器，本机文件的草稿保存在此浏览器。“草稿与历史”可恢复旧版本。</p></li><li><strong>查看模式</strong><p>每两秒更新模拟参数，布局保持不变。点击节点查看详情；点击“离线演示”验证状态变化。</p></li></ol><div class="shortcut-list"><span>Ctrl / ⌘ S <b>保存</b></span><span>Ctrl / ⌘ Z <b>撤销</b></span><span>Delete <b>删除选中</b></span><span>Esc <b>取消选择</b></span><span>E / M <b>编辑 / 查看</b></span></div><button class="button" data-action="reset">${icon('RotateCcw', 15)}恢复示例拓扑</button>`);
     $('#modal').classList.add('help-modal');
   },
 
@@ -1644,11 +1731,7 @@ $<HTMLInputElement>('#import-file').addEventListener('change', async (event) => 
   try {
     if (file.size > 3 * 1024 * 1024) throw new Error('文件不能超过 3 MB');
     const parsed = parseDocument(JSON.parse(await file.text()));
-    if (!(await saveDraftNow())) return;
-    const document = library.documents.some((d) => d.id === parsed.id) ? { ...parsed, id: newId(), name: `${parsed.name.slice(0, 96)} 导入` } : parsed;
-    if (await commitLibrary({ ...library, activeId: document.id, documents: [...library.documents, document] })) {
-      openDocument(document.id); toast('拓扑已导入为新文档，原有拓扑保留在库中');
-    }
+    await openFileDocument(parsed);
   } catch (error) { toast(error instanceof Error ? error.message : '导入失败，文件格式不合法', true); }
   finally { input.value = ''; }
   });
@@ -1802,7 +1885,16 @@ async function initializeWorkspace() {
       toast(storageError, true);
     }
   }
-  openDocument(library.activeId); updateServerNotice();
+  const url = new URL(location.href);
+  const requested = url.searchParams.get('openDocument');
+  const browse = url.searchParams.has('browse');
+  if (requested || browse) {
+    url.searchParams.delete('openDocument'); url.searchParams.delete('browse');
+    history.replaceState(null, '', url);
+  }
+  openDocument(library.documents.find(doc => doc.id === requested)?.id ?? library.activeId);
+  updateServerNotice();
+  if (browse) await showLibrary();
 }
 void initializeWorkspace();
 setInterval(() => { if (!activeDocument || paused || telemetry.mode !== 'simulation') return; tick++; lastUpdate = new Date(); updateRuntime(); }, 2000);

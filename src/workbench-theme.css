@@ -245,3 +245,55 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,su
   .canvas-command-bar .canvas-toolbar { flex: 1 1 100%; }
 }
 body[data-inspector-collapsed="true"] .canvas-wrap > .link-filters { right: 46px; max-width: calc(100% - 58px); }
+
+/* 保留原生选择、键盘搜索和表单事件，仅统一控件外观。 */
+.canvas-command-bar { --tool-height: 34px; --tool-font: 14px; --tool-radius: 6px; }
+.selection-toolbar { --tool-height: 28px; --tool-font: 12px; --tool-radius: 5px; }
+:is(.canvas-command-bar, .selection-toolbar) .button {
+  height: var(--tool-height); font: inherit; font-size: var(--tool-font);
+  font-weight: 400; line-height: 1; border-radius: var(--tool-radius);
+}
+:is(.workspace, #modal) select:not([multiple], [size]) {
+  appearance: none;
+  font-family: inherit;
+  font-size: var(--tool-font, 14px);
+  font-weight: 400;
+  line-height: 1.5;
+  min-height: var(--tool-height, 34px);
+  border: 1px solid #cdd8e8;
+  border-radius: var(--tool-radius, 5px);
+  color: #405675;
+  background-color: #fff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23637591' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  padding-inline-end: 28px;
+  cursor: pointer;
+}
+.workspace :is(.canvas-command-bar, .selection-toolbar) select {
+  height: var(--tool-height); padding-block: 0; padding-inline-start: 8px;
+  line-height: 1; color: #60779b; border-color: #d9e2ef;
+}
+#data-mode { min-width: 0; max-width: none; }
+:is(.workspace, #modal) select option { font: inherit; }
+:is(.workspace, #modal) select:not(:disabled):hover { border-color: #91a9cb; }
+:is(.workspace, #modal) select:focus-visible { outline: 2px solid #8faad5; outline-offset: 1px; }
+:is(.workspace, #modal) select:disabled { cursor: default; }
+@supports (appearance: base-select) {
+  :is(.workspace, #modal) select:not([multiple], [size]),
+  :is(.workspace, #modal) select:not([multiple], [size])::picker(select) { appearance: base-select; }
+  .workspace :is(.canvas-command-bar, .selection-toolbar) select {
+    display: inline-flex; align-items: center; justify-content: flex-start;
+  }
+  :is(.workspace, #modal) select::picker-icon { display: none; }
+  :is(.workspace, #modal) select::picker(select) {
+    margin-block: 4px; padding: 4px; border: 1px solid #cdd8e8; border-radius: 6px;
+    background: white; color: #405675; box-shadow: 0 5px 16px #24426a24;
+    font: inherit; min-width: anchor-size(width); max-height: min(320px, 45vh); overflow: auto;
+  }
+  :is(.workspace, #modal) select option::checkmark { order: 1; margin-inline-start: auto; color: #496ba4; }
+  :is(.workspace, #modal) select option { gap: 8px; border-radius: 3px; min-height: 30px; padding: 5px 8px; line-height: 1.5; }
+  :is(.workspace, #modal) select option:checked { background: #e7effc; color: #244e88; }
+  :is(.workspace, #modal) select option:is(:hover, :focus-visible) { background: #eef3fa; }
+}
+.library-dialog-heading { flex-wrap: wrap; }

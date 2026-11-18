@@ -44,8 +44,65 @@ test('S14 首次加载失败可重连，工作台直接打开服务器库', asyn
   await expect(page.locator('body[data-document-id]')).toHaveAttribute('data-document-id', seed.id);
   expect(await context.cookies()).toEqual([]);
   expect(await page.evaluate(key => localStorage.getItem(key), LIBRARY_KEY)).toBeNull();
-  await page.locator('.topbar [data-action="server-storage"]').click();
+  await page.getByRole('button', { name: '从服务器恢复当前拓扑' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '退出登录' })).toHaveCount(0);
+});
+
+test('顶栏直接恢复当前服务器拓扑，读取失败保留当前画布', async ({ page, request }) => {
+  await openEditor(page);
+  const updated = { ...seed, name: '来自服务器的最新名称' };
+  const latest = await command(request, { type: 'saveDocument', document: updated });
+  const restore = page.getByRole('button', { name: '从服务器恢复当前拓扑' });
+  await page.route('**/api/workspace', route => route.abort(), { times: 1 });
+  await restore.click();
+  await expect(page.locator('#toast')).toContainText('无法连接服务器');
+  await expect(page.locator('#page-title')).toHaveText(seed.name);
+  await page.route('**/api/workspace/commands', route => route.abort());
+  await rename(page, '仅在本机的修改');
+  await page.locator('[data-action="save"]').click();
+  await expect(page.locator('#draft-notice')).toBeVisible();
+  await restore.click();
+  await expect(page.locator('#page-title')).toHaveText(updated.name);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.locator('#server-pending-notice')).toBeVisible();
+  expect((await state(request)).revision).toBe(latest.revision);
+});
+
+test('本机文件仅在本地编辑，明确另存后才创建服务器副本', async ({ page, request }) => {
+  await openEditor(page);
+  const before = await state(request);
+  const localDoc = { ...seed, name: '本机文件测试' };
+  await page.locator('.heading-actions [data-action="library"]').click();
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: '从本机打开文件' }).click();
+  await (await chooser).setFiles({ name: 'local.topology.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(localDoc)) });
+  await expect(page.locator('#page-title')).toHaveText(localDoc.name);
+  await expect(page).toHaveURL(/workspace=local/);
+  await page.reload();
+  await expect(page.locator('#page-title')).toHaveText(localDoc.name);
+  const file = page.waitForEvent('download');
+  await page.getByRole('button', { name: '保存到本机文件' }).click();
+  expect((await file).suggestedFilename()).toContain('.topology.json');
+  expect((await state(request)).revision).toBe(before.revision);
+  await page.route('**/api/workspace/commands', async route => {
+    await route.fetch(); await route.abort('failed');
+  }, { times: 1 });
+  await page.locator('[data-action="copy-to-server"]').click();
+  await expect(page.locator('#toast')).toContainText('服务器');
+  await expect(page).toHaveURL(/workspace=local/);
+  await page.locator('[data-action="copy-to-server"]').click();
+  await expect(page.locator('[data-action="save"]')).toHaveText('保存到服务器');
+  await expect(page.locator('#page-title')).toHaveText(localDoc.name);
+  const after = await state(request);
+  expect(after.workspace.documents).toHaveLength(2);
+  expect(after.workspace.documents.find(d => d.id === seed.id)).toEqual(before.workspace.documents[0]);
+  await page.locator('.heading-actions [data-action="library"]').click();
+  await page.locator('[data-action="browse-local"]').click();
+  await expect(page.getByRole('dialog', { name: '打开拓扑' })).toBeVisible();
+  await page.getByRole('button', { name: '从服务器打开' }).click();
+  await page.locator(`[data-document-action="open"][data-document-id="${seed.id}"]`).click();
+  await expect(page.locator('#page-title')).toHaveText(seed.name);
 });
 
 test('S14 编辑保存经服务器确认后，全新浏览器上下文能够读取', async ({ page, browser, request }) => {
@@ -87,7 +144,7 @@ test('S14 网络保存失败后刷新仍可把本机修改恢复为新图', asyn
   page.on('dialog', dialog => { void dialog.accept(); }); await page.reload();
   await expect(page.locator('body[data-document-id]')).toHaveAttribute('data-document-id', seed.id);
   await expect(page.locator('[data-device-node="ant-01"]')).toContainText(before);
-  await page.locator('.topbar [data-action="server-storage"]').click(); await page.locator('[data-recovery-action="copy"]').first().click();
+  await page.locator('#server-pending-notice [data-action="server-storage"]').click(); await page.locator('[data-recovery-action="copy"]').first().click();
   await expect(page.locator('[data-device-node="ant-01"]')).toContainText('断网后要恢复的设备');
   const current = (await state(request)).workspace;
   expect(title(current)).toBe(before);
@@ -212,7 +269,8 @@ test('S14 不读取旧浏览器存档或提示迁移，服务器库保留文件�
   });
   await openEditor(page);
   await expect(page.locator('#server-pending-notice')).toBeHidden();
-  await page.locator('.topbar [data-action="server-storage"]').click();
+  await page.locator('.heading-actions [data-action="library"]').click();
+  await page.getByRole('button', { name: '整库备份文件' }).click();
   await expect(page.locator('[data-action="migrate-browser-library"], [data-action="export-browser-library"]')).toHaveCount(0);
   await expect(page.locator('#modal')).not.toContainText('迁移');
   await expect(page.locator('[data-action="import-server-library"]')).toBeVisible();
@@ -223,7 +281,8 @@ test('S14 不读取旧浏览器存档或提示迁移，服务器库保留文件�
 
 test('S14 完整库文件导入保留模板、子图、草稿、历史和发布', async ({ page, request }) => {
   const source = backupFixture(), raw = JSON.stringify(source);
-  await openEditor(page); await page.locator('.topbar [data-action="server-storage"]').click();
+  await openEditor(page); await page.locator('.heading-actions [data-action="library"]').click();
+  await page.getByRole('button', { name: '整库备份文件' }).click();
   const choosing = page.waitForEvent('filechooser'); await page.locator('[data-action="import-server-library"]').click();
   await (await choosing).setFiles({ name: 'workspace-backup.json', mimeType: 'application/json', buffer: Buffer.from(raw) });
   await expect.poll(async () => (await state(request)).workspace.documents.length).toBe(3);

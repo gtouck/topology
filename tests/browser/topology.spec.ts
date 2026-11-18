@@ -18,7 +18,7 @@ test('首页可显示参数，实时刷新不改变布局或存档', async ({ pa
   const value = await page.locator('[data-device-node="hpa-01"] [data-metric="power"]').textContent();
   await expect.poll(() => page.locator('[data-device-node="hpa-01"] [data-metric="power"]').textContent()).not.toBe(value);
   expect(await snapshot(page)).toEqual(before);
-  await expect(page.locator('#save-status')).toHaveText('布局已保存');
+  await expect(page.locator('#save-status')).toHaveText('布局已保存到浏览器');
   expect(errors).toEqual([]);
 });
 

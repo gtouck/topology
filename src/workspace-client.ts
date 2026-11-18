@@ -69,6 +69,10 @@ export class RemoteWorkspace {
     if (this.pending) { try { await this.transmit(this.pending); } catch (error) { this.blocked = error as Error; throw error; } }
     this.blocked = undefined; return this.snapshot();
   }
+  async readLatest() {
+    await this.tail;
+    return RemoteWorkspace.connect(this.request);
+  }
   saveDraft(document: TopologyDocument) { return this.write({ type: 'saveDraft', document }); }
   saveDocument(document: TopologyDocument) { return this.write({ type: 'saveDocument', document }); }
   updateLibrary(library: TopologyLibrary) {
