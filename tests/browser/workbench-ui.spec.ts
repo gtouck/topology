@@ -2,13 +2,55 @@ import { expect, test, type Page } from '@playwright/test';
 import { createDocument, sampleDocument } from '../../src/document';
 import { LIBRARY_KEY } from '../../src/library';
 import { UI_PREFERENCES_KEY } from '../../src/workbench-layout';
+import packageInfo from '../../package.json' with { type: 'json' };
 
 const snapshot = (page: Page) => page.evaluate(() => window.stationPrototype.snapshot());
 const edit = (page: Page) => page.locator('.mode-switch [data-action="edit"]').click();
 const openLibrary = (page: Page) => page.locator('.heading-actions [data-action="library"]').click();
 
-test('S05 侧栏调宽和折叠可记忆，界面调整不改变文档及画布视口', async ({ page }) => {
+test('宽屏顶部合并为三行，窄屏可访问页面操作', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto('/'); await edit(page);
+  const box = async (selector: string) => (await page.locator(selector).boundingBox())!;
+  const title = await box('#page-title'), actions = await box('.heading-actions');
+  expect(title.y + title.height / 2).toBeGreaterThan(actions.y);
+  expect(title.y + title.height / 2).toBeLessThan(actions.y + actions.height);
+  const heading = await box('.panel-heading'), toolbar = await box('.canvas-toolbar');
+  expect(Math.abs(heading.y - toolbar.y)).toBeLessThan(4);
+  await expect(page.locator('#edit-tools')).toBeVisible();
+  const rf = page.locator('#canvas-wrap [data-filter="rf"]');
+  await rf.click();
+  await expect(rf).toHaveAttribute('aria-pressed', 'false');
+  await rf.click();
+  await page.locator('[data-device-node="ant-01"]').click();
+  for (const selector of ['#node-group', '#device-status']) {
+    const field = page.locator(selector);
+    await expect(field).toBeVisible();
+    const space = await field.evaluate(el => {
+      const style = getComputedStyle(el);
+      const textArea = el.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+      return textArea - 1.5 * parseFloat(style.fontSize);
+    });
+    expect(space).toBeGreaterThanOrEqual(0);
+  }
+  await page.locator('.mode-switch [data-action="monitor"]').click();
+  await expect(page.locator('#edit-tools')).toBeHidden();
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const selector of ['#page-title', '.heading-actions [data-action="save"]', '.topbar [data-action="toggle-sidebar"]']) {
+    await expect(page.locator(selector)).toBeInViewport();
+  }
+  await openLibrary(page);
+  await expect(page.getByRole('dialog')).toBeVisible();
+});
+
+test('S05 侧栏调宽和折叠可记忆，界面调整不改变文档及画布视口', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto('/'); await edit(page);
+  const footer = page.locator('.workbench-version');
+  await expect(footer).toHaveText(`v${packageInfo.version}`);
+  await expect(footer).toBeInViewport();
+  await expect(page.locator('.library-item > span:nth-child(2)').first()).toHaveCSS('font-size', '14px');
+  await expect(page.locator('.library-item > span:first-child').first()).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   const before = await snapshot(page);
   const viewport = await page.evaluate(() => ({ zoom: window.stationPrototype.graph.zoom(), pan: window.stationPrototype.graph.translate() }));
   const stored = await page.evaluate((key) => localStorage.getItem(key), LIBRARY_KEY);
@@ -22,6 +64,12 @@ test('S05 侧栏调宽和折叠可记忆，界面调整不改变文档及画布�
   await page.locator('.topbar [data-action="toggle-sidebar"]').click();
   await expect(page.locator('#inspector')).toBeHidden();
   await expect(page.locator('#sidebar')).toHaveCSS('width', '56px');
+  const manage = page.getByRole('button', { name: '管理模板 / 导入' });
+  await expect(manage.locator('span')).toBeHidden();
+  await manage.click();
+  await expect(page.getByRole('dialog', { name: '管理节点模板' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(footer).toBeInViewport();
   expect(await snapshot(page)).toEqual(before);
   expect(await page.evaluate(() => ({ zoom: window.stationPrototype.graph.zoom(), pan: window.stationPrototype.graph.translate() }))).toEqual(viewport);
   expect(await page.evaluate((key) => localStorage.getItem(key), LIBRARY_KEY)).toBe(stored);

@@ -16,19 +16,25 @@ export class TemplateEditor {
   private portEditor: PortEditor;
   constructor(private root: HTMLElement, private initial: NodeTemplate, used: number, connected: Set<string>) {
     const choices = nodeIcons.some(([name]) => name === initial.icon) ? nodeIcons : [...nodeIcons, [initial.icon, initial.icon] as const];
+    const preview = (name: IconName) => `${icon(name, 18)}${esc(choices.find(([key]) => key === name)?.[1] ?? name)}`;
     root.innerHTML = `<p class="modal-description">${used ? `当前 ${used} 个节点引用此模板。修改会同步应用，可一步撤销。` : '模板随拓扑保存，也可导出供其他拓扑复用。'} 移除参数会清理对应可见项和字段绑定；已有连接的端口不能删除或变更类型。</p>
       <div class="template-basics"><label class="field">模板名称<input id="template-name" maxlength="40" value="${esc(initial.label)}" /></label><label class="field">英文标记<input id="template-en" maxlength="40" value="${esc(initial.en)}" /></label></div>
       <label class="field">模板说明<input id="template-model" maxlength="100" value="${esc(initial.model)}" /></label>
-      <fieldset class="template-icons"><legend>图标</legend><div class="template-icon-grid">
+      <details class="template-icons"><summary>图标<span class="template-icon-preview">${preview(initial.icon)}</span>${icon('ChevronDown', 14)}</summary><div class="template-icon-grid" role="radiogroup" aria-label="图标">
         ${choices.map(([name, label]) => `<label class="template-icon-option">
           <input type="radio" name="template-icon" value="${name}" ${name === initial.icon ? 'checked' : ''}>
           ${icon(name, 20)}<span>${esc(label)}</span>
         </label>`).join('')}
-      </div></fieldset>
+      </div></details>
       <h3>参数定义 <span class="muted">最多 20 项，卡片显示最多 2 项</span></h3><div id="template-metrics" tabindex="-1"><div class="template-metric-head"><span>标识（稳定键）</span><span>显示名称</span><span>单位</span><span>小数位</span><span></span></div><div id="template-metric-rows"></div></div>
       <button type="button" class="button" data-template-action="add-metric">${icon('Plus', 14)}添加参数</button>
       <details class="template-ports"><summary>模板连接点</summary><div id="template-port-editor"></div></details>`;
     this.renderMetrics(initial.metrics);
+    const picker = root.querySelector<HTMLDetailsElement>('.template-icons')!;
+    picker.addEventListener('change', event => {
+      const selected = event.target as HTMLInputElement;
+      picker.querySelector('.template-icon-preview')!.innerHTML = preview(selected.value as IconName);
+    });
     this.portEditor = new PortEditor(root.querySelector('#template-port-editor')!, { kind: initial.id, title: initial.label, deviceId: 'preview', address: '', status: 'normal', visibleMetrics: [], ports: structuredClone(initial.ports) }, connected);
     // Spacing is a per-node override in v3, so do not offer an unsaved template setting.
     root.querySelector('#port-spacing')?.closest('label')?.remove();

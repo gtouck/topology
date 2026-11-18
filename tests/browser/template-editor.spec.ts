@@ -20,15 +20,22 @@ test('新建和编辑模板时可预览图标，保存后回显所选图标', as
   await edit(page);
   await manage(page);
   await page.getByRole('button', { name: '新建模板', exact: true }).click();
+  const picker = page.locator('.template-icons summary');
+  await expect(picker).toContainText('处理器');
+  await expect(page.locator('.template-icon-grid')).toBeHidden();
+  await picker.click();
   await expect(page.getByRole('radio', { name: '处理器', exact: true })).toBeChecked();
   await expect(page.getByRole('radio', { name: /^(Plus|Minus|Maximize|Scan)$/ })).toHaveCount(0);
   const router = page.locator('.template-icon-option').filter({ hasText: '路由器' });
   await expect(router.locator('svg')).toBeVisible();
   await router.click();
+  await expect(picker).toContainText('路由器');
   await page.locator('#template-name').fill('图标测试');
   await page.locator('[data-action="create-template"]').click();
   await manage(page);
   await page.locator('.template-manager-row').filter({ hasText: '图标测试' }).getByRole('button', { name: '编辑' }).click();
+  await expect(picker).toContainText('路由器');
+  await picker.click();
   await expect(router.getByRole('radio')).toBeChecked();
   await router.getByRole('radio').press('ArrowRight');
   await expect(page.getByRole('radio', { name: '网络', exact: true })).toBeChecked();
@@ -39,6 +46,7 @@ test('新建和编辑模板时可预览图标，保存后回显所选图标', as
 test('设备图标可按名称选择，PDU 图形在卡片、SVG 和独立展示中一致', async ({ page }) => {
   await edit(page);
   await manage(page, 'antenna');
+  await page.locator('.template-icons summary').click();
   for (const name of ['通信设备', '射频设备', 'PDU 配电单元', 'UPS 电源', '服务器', '交换机', '防火墙', '路由器']) {
     await expect(page.getByRole('radio', { name, exact: true })).toBeVisible();
   }
@@ -67,6 +75,7 @@ test('旧模板使用已移除的图标时可继续保存', async ({ page }) => 
   await page.locator('#template-import-file').setInputFiles({
     name: 'legacy.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(legacy)),
   });
+  await page.locator('.template-icons summary').click();
   await expect(page.getByRole('radio', { name: 'Plus', exact: true })).toBeChecked();
   await page.locator('[data-action="create-template"]').click();
   expect((await exportDocument(page)).templates.find(t => t.label === '旧图标模板')?.icon).toBe('Plus');
