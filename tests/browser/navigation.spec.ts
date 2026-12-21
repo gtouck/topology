@@ -66,6 +66,20 @@ test('S10 子图表单、进入返回保留父图视口，导航不占用撤销'
   await page.locator('.mode-switch [data-action="edit"]').click(); await page.locator('[data-action="undo"]').click(); expect((await snapshot(page)).nodes[0].data.childTopologyId).toBeUndefined();
 });
 
+test('S10 修改节点名称时保留尚未导入的子拓扑引用', async ({ page }) => {
+  const definition = sampleDocument('ground-station');
+  definition.topology.nodes[0].data.childTopologyId = 'external-child';
+  await page.goto('/');
+  await page.locator('#import-file').setInputFiles({ name: 'child.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(definition)) });
+  await expect.poll(async () => (await snapshot(page)).nodes[0]?.data.childTopologyId).toBe('external-child');
+  await page.locator('.mode-switch [data-action="edit"]').click();
+  await card(page).click();
+  await expect(page.locator('#child-topology-id')).toHaveValue('external-child');
+  await page.locator('#device-title').fill('改名后的天线');
+  await page.locator('[data-action="apply-device"]').click();
+  expect((await snapshot(page)).nodes[0].data).toMatchObject({ title: '改名后的天线', childTopologyId: 'external-child' });
+});
+
 test('S10 缺失子图明确提示，组件 API 隔离且支持关闭导航', async ({ page }) => {
   await page.goto('/viewer.html');
   const definition = sampleDocument('ground-station'); definition.topology.nodes[0].data.childTopologyId = 'external-child';

@@ -12,7 +12,13 @@
 | 本机恢复 | `server-recovery.ts` | 仅保留未确认快照，不读取旧浏览器存档，不代表服务器保存成功 |
 | 运行数据 | `editor-telemetry.ts`、`data-freshness.ts`、`link-state.ts` | 参数、接收时间、连接与链路状态，独立于文档和撤销 |
 | 渲染与导航 | `rendering.ts`、`diagram-rendering.ts`、`graph-navigation.ts` | 设备/图面/线缆外观与视口，不自动整理人工布局 |
-| 界面调度 | `main.ts` | 图形事件、表单、拖动合并、保存计时和调用上述模块 |
+| 工作台入口 | `main.ts` | 导入样式，依次创建外壳、画布和布局，安装事件，启动工作空间与模拟数据 |
+| 工作台状态 | `app/state.ts` | 集中管理编辑会话、画布与布局实例、存储同步、运行数据及面板临时状态 |
+| 界面与属性 | `app/shell.ts`、`dom.ts`、`mode.ts`、`inspector.ts`、`templates.ts` | 工作台布局、弹窗、模式切换、属性表单和模板管理 |
+| 画布交互 | `app/canvas.ts`、`canvas-events.ts`、`history.ts` | X6 实例、快照、选择与导航，合并拖动和走线的撤销记录 |
+| 操作分发 | `app/actions.ts`、`commands.ts`、`context-menu.ts` | 按钮、快捷键、右键菜单与编辑命令调度 |
+| 工作台存储 | `app/storage.ts`、`documents.ts`、`publishing.ts` | 保存计时、服务器确认与恢复、切换文档、历史版本和发布 |
+| 运行与输出 | `app/runtime.ts`、`exporting.ts`、`test-hook.ts` | 运行数据刷新、导出和 `window.stationPrototype` 接口 |
 | 独立组件 | `viewer-index.ts`、`viewer.ts` | 只读展示、宿主 API 与回调；不导入制作工具、本地存储适配器或模拟器 |
 
 切图保留当前会话内各图历史；删除释放所属历史。打开前最后一笔尚未合并的草稿会纳入当前图历史。撤销不恢复运行数据、接收时效或视口；批量拖动、走线与编辑命令仍由界面合并为一次记录。刷新后的恢复使用工作空间草稿/检查点，会话撤销栈不持久化。
